@@ -4,7 +4,6 @@ from pathlib import Path
 from struct import unpack
 import tempfile
 import unittest
-from xml.etree import ElementTree
 import zlib
 
 from scripts.branding import patch_branding
@@ -32,14 +31,7 @@ class BrandingTests(unittest.TestCase):
         for f in self.root.rglob("*"):
             if f.is_file() and self.overlay not in f.parents:
                 self.assertEqual(f.read_bytes(), b"unchanged")
-        for qualifier in ("values", "values-ru", "values-zh", "values-b+zh+Hant"):
-            folder = self.overlay / "res" / qualifier
-            values = ElementTree.parse(folder / "living_room.xml").getroot()
-            names = {entry.attrib["name"]: entry.text for entry in values}
-            self.assertEqual(set(names), {"app_name", "guard_name"})
-            expected = (("客厅桌面", "客厅桌面守护") if "zh" in qualifier
-                        else ("Living Room", "Living Room Home Guard"))
-            self.assertEqual((names["app_name"], names["guard_name"]), expected)
+        self.assertEqual(list((self.overlay / "res").glob("values*")), [])
 
     def check_png(self, path, width, height):
         png = (self.overlay / path).read_bytes()
@@ -68,11 +60,10 @@ class BrandingTests(unittest.TestCase):
         self.check_png("res/drawable-nodpi/halo_tv_icon.png", 320, 320)
         self.check_png("assets/web/logo.png", 96, 96)
 
-    def test_localized_tv_banners(self):
+    def test_text_free_tv_banners(self):
         for density, w, h in (("xhdpi", 640, 360), ("xxhdpi", 960, 540)):
-            default = self.check_png(f"res/drawable-{density}/banner.png", w, h)
-            zh = self.check_png(f"res/drawable-zh-{density}/banner.png", w, h)
-            self.assertFalse(default == zh)
+            self.check_png(f"res/drawable-{density}/banner.png", w, h)
+        self.assertEqual(list((self.overlay / "res").glob("drawable-zh*/banner.png")), [])
 
     def test_missing_independent_source_fails_before_writing(self):
         with tempfile.TemporaryDirectory() as empty:

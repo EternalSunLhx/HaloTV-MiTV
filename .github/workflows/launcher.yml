@@ -29,6 +29,7 @@ env:
   AUTHORIZATION_URL: ${{ vars.MITV_AUTHORIZATION_URL }}
   APPROVED_TAGS: ${{ vars.MITV_APPROVED_TAGS }}
   APPROVED_UNTIL: ${{ vars.MITV_APPROVED_UNTIL }}
+  NAME_APPROVED: ${{ vars.MITV_NAME_APPROVED }}
   ENABLE_PUBLISH: ${{ vars.MITV_PUBLISH }}
   REQUEST_PUBLISH: ${{ inputs.publish }}
 
@@ -190,7 +191,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "客厅桌面 $VERSION · Standard" \
+          gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "HaloTV $VERSION · 小米电视标准版（第三方修改版）" \
             --notes-file dist/notes.md "dist/MiTV-$VERSION-standard.apk" "dist/MiTV-$VERSION-source.zip" \
             dist/update.json dist/SHA256SUMS.txt
           [[ "$(gh release view "$TAG" --json assets --jq '[.assets[] | select(.state == "uploaded")] | length')" == 4 ]]

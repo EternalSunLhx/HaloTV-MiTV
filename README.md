@@ -1,4 +1,4 @@
-# 客厅桌面 · 小米电视构建工具
+# 小米电视桌面构建工具
 
 **第三方修改版，非 HaloTV 官方发行**
 
@@ -8,7 +8,7 @@
 
 ## 兼容范围
 
-目标机型为小米 MiTV-MFTP0，Android 9，固件 6129。已在这台电视上验证 Aerial-MiTV 可在保留小米原厂桌面的情况下成为默认 HOME。**客厅桌面尚未完成同机验证**，尤其需要测试重启、长按 Home 清理、回桌面和升级安装。
+目标机型为小米 MiTV-MFTP0，Android 9，固件 6129。已在这台电视上验证 Aerial-MiTV 可在保留小米原厂桌面的情况下成为默认 HOME。**本项目的构建尚未完成同机验证**，尤其需要测试重启、长按 Home 清理、回桌面和升级安装。
 
 | 项目 | 约定 |
 | --- | --- |
@@ -19,7 +19,7 @@
 | 收取更新 | 电视匿名访问 `https://github.com/<owner>/<repo>/releases/latest/download/update.json` |
 | 下载 | 固定到同仓库的版本标签和 `MiTV-<版本>-standard.apk` |
 
-使用独立名称、图标、签名和更新地址，同步调整守护注册、权限匹配和账号类型。保留功能、打赏、署名及许可声明。电视需能访问 GitHub 及其 Release 附件域名。保留校验包名、版别、摘要、签名和版本号的逻辑，安装由系统确认。请在首次发布前确定最终仓库名称，已安装客户端会保留构建时的更新地址。
+应用和桌面守护名称沿用上游每版各语言的原始资源。例如 5.4 的应用名为「HaloTV 5.4 元旦特别版」。使用独立图标、签名和更新地址，同步调整守护注册、权限匹配和账号类型。保留功能、打赏、署名及许可声明。电视需能访问 GitHub 及其 Release 附件域名。保留校验包名、版别、摘要、签名和版本号的逻辑，安装由系统确认。请在首次发布前确定最终仓库名称，已安装客户端会保留构建时的更新地址。
 
 ## 工作流
 
@@ -31,6 +31,8 @@
 
 ## 获准后的配置
 
+原申请 #242 提出使用独立应用名，另行征求的是仓库命名许可。公开发行前须获得保留应用原名的明确许可。
+
 核实书面回复涵盖云端构建、原始和修改后源码的再分发、独立签名 APK、更新渠道、版本和期限。若只允许部分用途，先调整工作流。在 **Settings → Secrets and variables → Actions → Variables** 中记录下表内容。程序只校验配置和截止日，授权内容由维护者审核。
 
 | 仓库变量 | 值 |
@@ -39,23 +41,24 @@
 | `MITV_APPROVED_TAGS` | 空格分隔的获准标签，例如 `v5.4-halo`。仅在所有后续正式版也获准时使用 `*` |
 | `MITV_APPROVED_UNTIL` | 最后授权日，使用 UTC 日期 YYYY-MM-DD。明确长期有效时用 `unlimited` |
 | `MITV_CERT_SHA256` | 独立签名证书 SHA-256，64 位十六进制，无冒号 |
+| `MITV_NAME_APPROVED` | 仅在作者明确允许使用上游应用名称公开发行后设为 `true`，缺省时不发布 |
 | `MITV_PUBLISH` | 最后才设为 `true`，开启定时发布。手动发布还需勾选 publish |
 
 在授权范围内先手动跑一次无签名构建。该模式不上传 APK，无指纹时使用仅供验证的占位值。准备发布时，将签名密钥离线备份，限制 **Settings → Environments → mitv-release** 仅允许 main，按需设置审核人。下面的命令只用于在可信设备上首次创建密钥和导出公钥指纹，应用编译全部在云端完成。
 
 ```sh
-keytool -genkeypair -keystore living-room.p12 -storetype PKCS12 -alias living-room \
-  -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=Living Room"
-keytool -exportcert -keystore living-room.p12 -alias living-room -file living-room.der
-python3 -c "import hashlib; print(hashlib.sha256(open('living-room.der','rb').read()).hexdigest())"
+keytool -genkeypair -keystore mitv-release.p12 -storetype PKCS12 -alias mitv-release \
+  -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=MiTV Release"
+keytool -exportcert -keystore mitv-release.p12 -alias mitv-release -file mitv-release.der
+python3 -c "import hashlib; print(hashlib.sha256(open('mitv-release.der','rb').read()).hexdigest())"
 ```
 
 把下列四项添加到该环境的 **Environment secrets**，不要放在仓库文件、Issue 或 Actions 日志中。
 
 | Secret | 内容 |
 | --- | --- |
-| `MITV_KEYSTORE_BASE64` | PKCS12 文件的单行 Base64，例如在 macOS 上用 `base64 < living-room.p12 \| tr -d '\n' \| pbcopy` 复制 |
-| `MITV_KEY_ALIAS` | 上例为 `living-room` |
+| `MITV_KEYSTORE_BASE64` | PKCS12 文件的单行 Base64，例如在 macOS 上用 `base64 < mitv-release.p12 \| tr -d '\n' \| pbcopy` 复制 |
+| `MITV_KEY_ALIAS` | 上例为 `mitv-release` |
 | `MITV_STORE_PASSWORD` | 密钥库密码 |
 | `MITV_KEY_PASSWORD` | 私钥密码，以上 PKCS12 示例与密钥库相同 |
 

@@ -36,7 +36,9 @@ def decide(env, today):
         raise ValueError("Written authorization has expired")
     if event == "workflow_dispatch" and env.get("REQUEST_PUBLISH") != "true":
         return "build"
-    if env.get("ENABLE_PUBLISH") != "true":
+    # The original proposal used an independent name. Distribution under the
+    # upstream name needs to be covered explicitly by the maintainer's grant.
+    if env.get("ENABLE_PUBLISH") != "true" or env.get("NAME_APPROVED") != "true":
         return "check" if event == "schedule" else "build"
     if not re.fullmatch(r"[A-Fa-f0-9]{64}", env.get("CERT", "")):
         raise ValueError("Missing signing certificate SHA-256")

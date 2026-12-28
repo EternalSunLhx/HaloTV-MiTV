@@ -62,7 +62,7 @@ def write_assets(folder, repo, version, code, cert, authorization):
     notice = "第三方修改版，非 HaloTV 官方发行"
     info = {
         "schema": 1, "version": version,
-        "notes": f"客厅桌面 {version} · 小米电视标准版\n{notice}\n更新内容见 GitHub 发布页。",
+        "notes": f"HaloTV {version} · 小米电视标准版\n{notice}\n更新内容见 GitHub 发布页。",
         "packages": {"standard": {
             "packageId": identity.PACKAGE, "versionCode": code,
             "github": f"{url}/{apk.name}", "sha256": sha256(apk), "certSha256": cert,
@@ -80,7 +80,7 @@ def write_assets(folder, repo, version, code, cert, authorization):
 
 由 [{owner}](https://github.com/{owner}) 独立维护。[问题反馈](https://github.com/{repo}/issues)
 
-标准版 {version}（{code}），包名 {identity.PACKAGE}。修改应用标识、守护与账号引用，使用本仓库的更新源和独立签名。
+标准版 {version}（{code}），包名 {identity.PACKAGE}。保留上游应用名称，调整图标、守护与账号引用，使用本仓库的更新源和独立签名。
 签名证书 SHA-256 为 {cert}。可下载 SHA256SUMS.txt 核对文件。
 免费、非商业分发。原作署名、许可和第三方声明见完整源码包。GitHub 自动生成的源码压缩包仅含构建工程。
 

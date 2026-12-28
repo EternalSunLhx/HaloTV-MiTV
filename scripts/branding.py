@@ -1,4 +1,4 @@
-"""Draw original Living Room resources in the standardRelease overlay only."""
+"""Overlay independent artwork while inheriting all localized upstream names."""
 
 from functools import lru_cache
 from math import hypot
@@ -75,40 +75,10 @@ def _mark(canvas, cx, cy, size):
     line(7, (23, 22), (23, 33))
 
 
-# Hand-drawn monoline lettering so PNG generation needs no installed fonts.
-_LETTERS = {
-    "客": ["10,1 10,3", "2,6 2,3 18,3 18,6", "8,5 5,8", "7,6 15,6 12,9 8,11 2,13",
-          "6,7 10,10 18,13", "5,19 5,13 15,13 15,19 5,19"],
-    "厅": ["18,2 4,2 4,10 3,15 1,19", "7,8 18,8", "13,8 13,18 10,18"],
-    "桌": ["10,1 10,5", "10,2 17,2", "4,5 16,5 16,11 4,11 4,5", "4,8 16,8",
-          "2,14 18,14", "10,11 10,19", "9,14 6,17 2,19", "11,14 14,17 18,19"],
-    "面": ["1,2 19,2", "10,2 8,6", "2,19 2,6 18,6 18,19 2,19", "7,6 7,19",
-          "13,6 13,19", "7,10 13,10", "7,14 13,14"],
-    "L": ["0,0 0,14 9,14"], "I": ["2,0 2,14"], "V": ["0,0 5,14 10,0"],
-    "N": ["0,14 0,0 10,14 10,0"], "M": ["0,14 0,0 6,8 12,0 12,14"],
-    "G": ["10,2 8,0 3,0 0,3 0,11 3,14 10,14 10,8 6,8"],
-    "O": ["3,0 7,0 10,3 10,11 7,14 3,14 0,11 0,3 3,0"],
-    "R": ["0,14 0,0 8,0 10,2 10,6 8,8 0,8", "5,8 10,14"],
-}
-
-
-def _banner(scale, chinese):
+def _banner(scale):
+    # Use a text-free mark. Android supplies the original localized label.
     canvas = _Canvas(320 * scale, 180 * scale)
-    _mark(canvas, 76 * scale, 90 * scale, 108 * scale)
-
-    def word(text, x, y, unit, width, spacing):
-        for char in text:
-            for line in _LETTERS[char]:
-                points = [map(int, pair.split(",")) for pair in line.split()]
-                canvas.stroke([((x + a * unit) * scale, (y + b * unit) * scale)
-                               for a, b in points], width * scale)
-            x += (spacing - (6 if char == "I" else 0)) * unit
-
-    if chinese:
-        word("客厅桌面", 141, 73, 1.7, 2.6, 22)
-    else:
-        word("LIVING", 151, 55, 1.95, 4.2, 15)
-        word("ROOM", 151, 96, 2.3, 4.8, 15)
+    _mark(canvas, 160 * scale, 90 * scale, 132 * scale)
     return canvas.png()
 
 
@@ -121,7 +91,7 @@ def _icon(size, adaptive=False):
 
 
 def patch_branding(root: Path):
-    """Overlay the independent build's names and bitmap resources without editing originals."""
+    """Add only bitmap resources. Leave app_name and guard_name untouched."""
     src = root / "app/src"
     base = src / "independent/res"
     target = src / "standardRelease"
@@ -133,20 +103,10 @@ def patch_branding(root: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
 
-    # Upstream also copies values-zh into this exact Hant configuration at preBuild.
-    qualifiers = {p.parent.name for p in base.glob("values*/*identity.xml")}
-    qualifiers.update({"values", "values-zh", "values-b+zh+Hant"})
-    for folder in sorted(qualifiers):
-        zh = folder.startswith(("values-zh", "values-b+zh"))
-        app, guard = ("客厅桌面", "客厅桌面守护") if zh else ("Living Room", "Living Room Home Guard")
-        xml = (f'<resources>\n    <string name="app_name">{app}</string>\n'
-               f'    <string name="guard_name">{guard}</string>\n</resources>\n')
-        write(f"res/{folder}/living_room.xml", xml.encode("utf-8"))
     for density, size in zip(("mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"), (48, 72, 96, 144, 192)):
         write(f"res/mipmap-{density}/ic_launcher.png", _icon(size))
     write("res/drawable-nodpi/halo_tv_icon.png", _icon(320))
     write("res/drawable-nodpi/halo_adaptive_safe.png", _icon(576, True))
     write("assets/web/logo.png", _icon(96))
     for density, scale in (("xhdpi", 2), ("xxhdpi", 3)):
-        for locale in ("", "-zh"):
-            write(f"res/drawable{locale}-{density}/banner.png", _banner(scale, bool(locale)))
+        write(f"res/drawable-{density}/banner.png", _banner(scale))

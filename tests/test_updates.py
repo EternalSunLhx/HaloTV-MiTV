@@ -38,22 +38,21 @@ class PatchContract(unittest.TestCase):
         for lang in updates._LANG:
             with self.subTest(lang=lang):
                 sentinel = '<string name="other">Halo TV</string>'
-                keys = [k for k in updates._MESSAGES if k != "halo_auto_update_hint"]
+                keys = list(updates._MESSAGES)
                 original = "<resources>" + sentinel
                 original += "".join(f'<string name="{key}">old</string>' for key in keys)
-                original += "".join(f'<string name="{key}">Halo TV %1$s %2$s</string>' for key in updates._RENAME)
+                prompt = '<string name="halo_update_phone_confirm">Halo TV %1$s %2$s</string>'
+                original += prompt
                 original += "</resources>"
-                out = updates._messages(original, lang, False)
+                out = updates._messages(original, lang)
                 self.assertIn(sentinel, out)
                 self.assertIn("GitHub", out)
-                self.assertEqual(out.count("%1$s %2$s"), len(updates._RENAME))
-                self.assertEqual(out.count("Halo TV"), 1)
-                self.assertIn("客厅桌面" if lang == "values-zh" else "Living Room", out)
+                self.assertIn(prompt, out)
                 ET.fromstring(out)
                 with self.assertRaises(ValueError):
-                    updates._messages(original.replace(">old<", ">%2$s<"), lang, False)
+                    updates._messages(original.replace(">old<", ">%2$s<"), lang)
                 with self.assertRaises(ValueError):
-                    updates._messages(original.replace(keys[0], "unknown"), lang, False)
+                    updates._messages(original.replace(keys[0], "unknown"), lang)
 
     def test_metadata_contract_matches_tag_and_filename(self):
         feed = updates._FEED
@@ -135,13 +134,16 @@ class SourceIntegration(unittest.TestCase):
         self.assertLess(downloader.index("c = follow(c)"), downloader.index("c.responseCode"))
         self.assertIn("entityUrl != c.url.toExternalForm()", downloader)
         self.assertIn("done > maxBytes", downloader)
-        mobile = (self.ui / "assets/web/halo.js").read_text(encoding="utf-8")
-        self.assertNotRegex(mobile, r"updateApk(Help|Wrong|Signature):[^\n]*Halo TV")
+        for path in ["assets/web/halo.js", *(f"res/{lang}/halo_update_media.xml" for lang in updates._LANG)]:
+            self.assertEqual((self.ui / path).read_bytes(), (SOURCE / updates.MAIN / path).read_bytes())
+        upstream = (SOURCE / updates.UPDATE / "Updates.kt").read_text("utf-8")
+        for marker in ("val buildLabel:", "ClipData.newRawUri"):
+            self.assertIn(next(line for line in upstream.splitlines() if marker in line), result)
         with self.assertRaises(ValueError):
             updates.patch_updates(self.root, REPO)
 
     def test_unknown_translation_stops_all_edits(self):
-        last = self.ui / "res/values-kk/halo_update_media.xml"
+        last = self.ui / "res/values-kk/strings.xml"
         last.write_bytes(b"<resources/>")
         with self.assertRaisesRegex(ValueError, "Review changed update message"):
             updates.patch_updates(self.root, REPO)

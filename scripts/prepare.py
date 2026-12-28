@@ -18,14 +18,14 @@ def save_source(root, bundle, repo, version, cert, code):
     if bundle.resolve().is_relative_to(root.resolve()):
         raise ValueError("Choose an output location outside the source tree")
     base = f"MiTV-{version}"
-    instructions = f"""# 客厅桌面 {version}
+    instructions = f"""# HaloTV {version} · 小米电视标准版
 
 **第三方修改版，非 HaloTV 官方发行**
 
 [维护者及构建记录](https://github.com/{repo}) · [上游](https://github.com/Null9797/halo-tv/releases/tag/v{version}-halo)
 
 android 目录包含应用补丁后的完整源码和上游声明。automation 目录包含对应脚本和工作流。
-本版使用 Standard、包名 {identity.PACKAGE}、版本号 {code}，调整了账号、守护匹配、产品标识和更新通道。
+本版使用 Standard、包名 {identity.PACKAGE}、版本号 {code}，保留上游应用名称，调整了账号类型、守护匹配、图标和更新通道。
 签名证书 SHA-256 为 {cert.lower()}。仅分发公钥指纹。
 
 使用 JDK 17、Android SDK 36 和 Build Tools 36.0.0，在 android 目录执行

@@ -128,9 +128,6 @@ _FEED = r'''    private fun apkLocation(version: String): String {
 def _updates(text: str, repo: str) -> str:
     text = _between(text, "    private const val RELEASE_API", "    internal const val MAX_APK_BYTES",
                     _CONSTANTS.replace("@REPO@", repo))
-    text = _between(text, "    val buildLabel:", "    @Volatile private var lastApkCheck",
-                    '    val buildLabel: String get() = "${BuildConfig.VERSION_NAME} · $edition · '
-                    + repo + '"\n')
     # Invalidate pre-fork offers and always re-check the cached URL and digest.
     # Changing the repository does not change the auto-download preference.
     text = _between(text, "        val last = store.", "            putString(\"source\"",
@@ -171,7 +168,6 @@ def _updates(text: str, repo: str) -> str:
     text = _once(text, "        val info = verify(context, file) ?: return null\n        if (info.packageName",
                  "        if (!BuildConfig.DEBUG && !validOffer(release)) return null\n"
                  "        val info = verify(context, file) ?: return null\n        if (info.packageName")
-    text = _once(text, '"HaloTV update"', '"Living Room update"')
     text = _between(text, "    /** The website first", "    internal suspend fun downloadFrom(",
                     "    /** Only retrieve the APK that matches the validated offer. */\n")
     text = _once(text, "Neither the website nor GitHub gave a complete APK.", "Release download or verification failed.")
@@ -223,47 +219,22 @@ _MESSAGES = {
         "Не вдалося перевірити GitHub Releases. Спробуйте ще раз або надішліть APK із телефона.",
         "GitHub Releases тексерілмеді. Қайталап көріңіз немесе APK файлын телефоннан жіберіңіз.",
     ),
-    "halo_auto_update_hint": (
-        "Off by default. Download updates from GitHub Releases and confirm installation on the TV.",
-        "默认关闭。开启后从 GitHub 发布页自动下载新版，安装仍需在电视上确认。",
-        "По умолчанию выключено. Загрузка с GitHub Releases автоматическая. Подтвердите установку на ТВ.",
-        "Типово вимкнено. Завантаження з GitHub Releases автоматичне. Підтвердьте встановлення на ТВ.",
-        "Әдепкіде өшірулі. Жаңартулар GitHub Releases арқылы жүктеледі. Орнатуды теледидарда растаңыз.",
-    ),
 }
-_RENAME = ("cc_update_opened", "halo_update_phone_confirm", "halo_update_install_permission")
 
 
-def _messages(text: str, lang: str, media: bool) -> str:
-    names = ["halo_auto_update_hint"] if media else [
-        *(k for k in _MESSAGES if k != "halo_auto_update_hint"), *_RENAME]
-    product = "客厅桌面" if lang == "values-zh" else "Living Room"
-    for name in names:
+def _messages(text: str, lang: str) -> str:
+    for name, translations in _MESSAGES.items():
         pattern = re.compile(rf'(<string name="{name}">)([^<]*)(</string>)')
         matches = list(pattern.finditer(text))
         if len(matches) != 1:
             raise ValueError(f"Review changed update message {lang}/{name}")
         m = matches[0]
-        if name in _RENAME:
-            replacement = _once(m[2], "Halo TV", product)
-        else:
-            replacement = _MESSAGES[name][_LANG.index(lang)]
+        replacement = translations[_LANG.index(lang)]
         if re.findall(r"%[0-9$]*[ds]", replacement) != re.findall(r"%[0-9$]*[ds]", m[2]):
             raise ValueError(f"Update message placeholders changed for {lang}/{name}")
         text = text[:m.start(2)] + replacement + text[m.end(2):]
     ET.fromstring(text)
     return text
-
-
-def _mobile(text: str) -> str:
-    # The phone settings page also displays the local push target and signer.
-    for key in ("updateApkHelp", "updateApkWrong", "updateApkSignature"):
-        lines = re.findall(rf"^ *{key}:.*$", text, flags=re.M)
-        if len(lines) != 1 or lines[0].count("Halo TV") != 5:
-            raise ValueError(f"Review changed phone update text {key}")
-        line = lines[0]
-        text = _once(text, line, line.replace("Halo TV", "客厅桌面", 1).replace("Halo TV", "Living Room"))
-    return _once(text, "H('updateApkCurrent')+': Halo TV '", "H('updateApkCurrent')+': '")
 
 
 def _update_tests(text: str, repo: str) -> str:
@@ -294,11 +265,8 @@ def patch_updates(root: Path, repo: str) -> None:
         update / "ResumableDownload.kt": _resumable(contents["ResumableDownload.kt"]),
     }
     for lang in _LANG:
-        for filename in ("strings.xml", "halo_update_media.xml"):
-            path = root / MAIN / "res" / lang / filename
-            changes[path] = _messages(path.read_text(encoding="utf-8"), lang, filename != "strings.xml")
-    mobile = root / MAIN / "assets/web/halo.js"
-    changes[mobile] = _mobile(mobile.read_text(encoding="utf-8"))
+        path = root / MAIN / "res" / lang / "strings.xml"
+        changes[path] = _messages(path.read_text(encoding="utf-8"), lang)
     fixture = root / "app/src/test/java/app/orchard/tv/update/UpdateOfferCacheTest.kt"
     if fixture.exists():
         changes[fixture] = _update_tests(fixture.read_text(encoding="utf-8"), repo)

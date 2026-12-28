@@ -89,8 +89,6 @@ def patch_identity(root, version, cert):
     for name in ("LocalGuardRegistration", "LocalPermissionLink"):
         path = root / JAVA / f"system/{name}.kt"
         changes[path] = once(path.read_text("utf-8"), f'"{ORIGINAL}"', f'"{PACKAGE}"')
-    account = root / JAVA / "guard/RevivalSync.kt"
-    changes[account] = once(account.read_text("utf-8"), 'Account("HaloTV",', 'Account("Living Room",')
     for path, content in changes.items():
         path.write_text(content, encoding="utf-8", newline="\n")
     # Do not rewrite the Kotlin package, unrelated strings or Lite identifiers.

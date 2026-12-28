@@ -22,7 +22,7 @@ class PolicyTest(unittest.TestCase):
     def mode(self, **changes):
         env = dict(GITHUB_REF="refs/heads/main", NEEDED="true", TAG="v5.4-halo",
                    APPROVED_TAGS="v5.4-halo", AUTHORIZATION_URL=LINK, APPROVED_UNTIL="2027-01-01",
-                   GITHUB_EVENT_NAME="schedule", ENABLE_PUBLISH="true", CERT=PIN)
+                   GITHUB_EVENT_NAME="schedule", ENABLE_PUBLISH="true", NAME_APPROVED="true", CERT=PIN)
         return policy.decide(env | changes, datetime.date(2027, 1, 1))
 
     def test_publish_requires_all_conditions(self):
@@ -46,6 +46,12 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual(self.mode(**manual), "build")
         self.assertEqual(self.mode(**manual, REQUEST_PUBLISH="true", ENABLE_PUBLISH=""), "build")
         self.assertEqual(self.mode(**manual, REQUEST_PUBLISH="true"), "publish")
+
+    def test_publishing_with_upstream_name_requires_explicit_permission(self):
+        for value in ("", "false"):
+            self.assertEqual(self.mode(NAME_APPROVED=value), "check")
+            self.assertEqual(self.mode(GITHUB_EVENT_NAME="workflow_dispatch", REQUEST_PUBLISH="true",
+                                       NAME_APPROVED=value), "build")
 
 
 class IdentityTest(unittest.TestCase):
@@ -128,6 +134,14 @@ class RealSourceTest(unittest.TestCase):
             bundle = Path(tmp) / "test.zip"
             code = prepare.prepare(target, REPO, version, PIN, bundle)
             self.assertGreater(code, 0)
+            self.assertFalse(list((target / "app/src/standardRelease/res").glob("values*")))
+            for name in ("halo_brand.xml", "guard_identity.xml"):
+                resources = list((SOURCE / "app/src/independent/res").glob("values*/" + name))
+                self.assertTrue(resources)
+                for original in resources:
+                    self.assertEqual(original.read_bytes(), (target / original.relative_to(SOURCE)).read_bytes())
+            sync = identity.JAVA / "guard/RevivalSync.kt"
+            self.assertEqual((SOURCE / sync).read_bytes(), (target / sync).read_bytes())
             with zipfile.ZipFile(bundle) as z:
                 base = f"MiTV-{version}/android"
                 self.assertIn(PIN, z.read(f"{base}/app/build.gradle.kts").decode())
