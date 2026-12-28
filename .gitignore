@@ -1,0 +1,13 @@
+# Whitelist the independent build project. No release inputs or credentials.
+*
+!/.github/
+!/.github/workflows/
+!/.github/workflows/launcher.yml
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/LICENSE
+!/scripts/
+!/scripts/*.py
+!/tests/
+!/tests/test_*.py
