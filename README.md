@@ -1,10 +1,10 @@
-# 小米电视桌面构建工具
+# HaloTV-MiTV · 小米电视桌面构建工具
 
 **第三方修改版，非 HaloTV 官方发行**
 
 维护者 [EternalSunLhx](https://github.com/EternalSunLhx) · [HaloTV 上游](https://github.com/Null9797/halo-tv) · [授权申请 #242](https://github.com/Null9797/halo-tv/issues/242) · [上游许可](https://github.com/Null9797/halo-tv/blob/main/LICENSE-HaloTV.md)
 
-本仓库只保存独立构建脚本、资源生成器和测试。开发验证在一次性 GitHub Actions 运行器里完成，使用临时测试签名。验证任务不会上传 APK、应用源码、密钥或创建 Release。提交申请不代表已经获准，正式签名和发布默认关闭。
+本仓库只保存独立构建脚本、资源生成器和测试。开发验证在一次性 GitHub Actions 运行器里完成，使用临时测试签名。日常验证任务不会上传 APK、应用源码、密钥或创建 Release。当前仅供个人适配和试用，公开发布默认关闭。
 
 ## 兼容范围
 
@@ -16,10 +16,16 @@
 | 应用与入口 | `com.ts.launcher/app.orchard.tv.MainActivity` |
 | 版本 | 沿用上游 TV 版 versionName 和 versionCode，发布时要求两者递增 |
 | 来源 | 只取正式版 `v<版本>-halo` 的源码附件和校验清单 |
-| 收取更新 | 电视匿名访问 `https://github.com/<owner>/<repo>/releases/latest/download/update.json` |
+| 收取更新 | 发布后，电视匿名访问 `https://github.com/EternalSunLhx/HaloTV-MiTV/releases/latest/download/update.json` |
 | 下载 | 固定到同仓库的版本标签和 `MiTV-<版本>-standard.apk` |
 
-应用和桌面守护名称沿用上游每版各语言的原始资源。例如 5.4 的应用名为「HaloTV 5.4 元旦特别版」。使用独立图标、签名和更新地址，同步调整守护注册、权限匹配和账号类型。保留功能、打赏、署名及许可声明。电视需能访问 GitHub 及其 Release 附件域名。保留校验包名、版别、摘要、签名和版本号的逻辑，安装由系统确认。请在首次发布前确定最终仓库名称，已安装客户端会保留构建时的更新地址。
+应用和桌面守护名称沿用上游每版各语言的原始资源。例如 5.4 的应用名为「HaloTV 5.4 元旦特别版」。使用独立图标、签名和更新地址，同步调整守护注册、权限匹配和账号类型。保留功能、打赏、署名及许可声明。电视需能访问 GitHub 及其 Release 附件域名。保留校验包名、版别、摘要、签名和版本号的逻辑，安装由系统确认。客户端在编译时绑定仓库地址和签名证书。首次发布之前没有可用的在线更新清单。
+
+## 更新与签名
+
+本仓库的长期签名证书 SHA-256 为 `5969067e65ba7cc41c4402b3c4575a5562c0e29ca5f821a74a2dbc6c19168d94`。自用版在 GitHub Actions 编译后加密传回本机签名。后续发布须沿用同一密钥，工作流会复核 APK 的签名、内置证书指纹和更新地址。私钥和密钥库密码不保存在代码仓库中。
+
+临时签名的试用版和 Aerial-MiTV 都与本版同包名、不同签名。请先备份设置并恢复原厂桌面，再卸载旧版。换用长期签名版后，同一签名且版本号递增的后续版本可以覆盖安装。
 
 ## 工作流
 
@@ -35,7 +41,7 @@
 [申请 #242](https://github.com/Null9797/halo-tv/issues/242) 分别征求两项名称许可。
 
 - **应用显示名称**　公开发行保留 HaloTV 原名的兼容版，需获得作者对应用原名及相应分发范围的明确许可。
-- **GitHub 仓库名称**　只有作者明确同意后，才将 `mitv-launcher-build` 改名为 `HaloTV-MiTV`。在首次发布前确定最终名称，并核对电视更新地址。仓库命名许可不代表可以发布 APK。
+- **GitHub 仓库名称**　个人适配仓库现名为 `HaloTV-MiTV`。仓库命名与 APK 公开分发属于两项独立申请。
 
 核实书面回复涵盖云端构建、原始和修改后源码的再分发、独立签名 APK、更新渠道、版本和期限。若只允许部分用途，先调整工作流。在 **Settings → Secrets and variables → Actions → Variables** 中记录下表内容。程序只校验配置和截止日，授权内容由维护者审核。
 
@@ -44,11 +50,11 @@
 | `MITV_AUTHORIZATION_URL` | 作者在 #242 具体授权回复的永久链接，包含 `#issuecomment-数字` |
 | `MITV_APPROVED_TAGS` | 空格分隔的获准标签，例如 `v5.4-halo`。仅在所有后续正式版也获准时使用 `*` |
 | `MITV_APPROVED_UNTIL` | 最后授权日，使用 UTC 日期 YYYY-MM-DD。明确长期有效时用 `unlimited` |
-| `MITV_CERT_SHA256` | 独立签名证书 SHA-256，64 位十六进制，无冒号 |
+| `MITV_CERT_SHA256` | 其他仓库需提供自己的签名证书 SHA-256。本仓库使用工作流固定的证书指纹 |
 | `MITV_NAME_APPROVED` | 仅在作者明确允许使用上游应用名称公开发行后设为 `true`，缺省时不发布 |
 | `MITV_PUBLISH` | 最后才设为 `true`，开启定时发布。手动发布还需勾选 publish |
 
-验证时注入的临时证书仅在当前作业内使用。准备发布时，将正式签名密钥离线备份，限制 **Settings → Environments → mitv-release** 仅允许 main，按需设置审核人。下面的命令只用于在可信设备上首次创建密钥和导出公钥指纹，应用编译全部在云端完成。
+验证时注入的临时证书仅在当前作业内使用。准备发布时，将正式签名密钥离线备份，限制 **Settings → Environments → mitv-release** 仅允许 main，按需设置审核人。本仓库已有长期密钥，请勿重新生成。以下创建命令只适用于尚无密钥的独立项目。
 
 ```sh
 keytool -genkeypair -keystore mitv-release.p12 -storetype PKCS12 -alias mitv-release \

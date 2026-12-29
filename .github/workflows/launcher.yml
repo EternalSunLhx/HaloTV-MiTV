@@ -28,7 +28,9 @@ concurrency:
 
 env:
   PYTHONDONTWRITEBYTECODE: '1'
-  CERT: ${{ vars.MITV_CERT_SHA256 }}
+  # Keep the same public certificate pin as the first offline-signed build.
+  # Forks must supply the fingerprint of their own signing key.
+  CERT: ${{ github.repository_id == '1514801982' && '5969067e65ba7cc41c4402b3c4575a5562c0e29ca5f821a74a2dbc6c19168d94' || vars.MITV_CERT_SHA256 }}
   AUTHORIZATION_URL: ${{ vars.MITV_AUTHORIZATION_URL }}
   APPROVED_TAGS: ${{ vars.MITV_APPROVED_TAGS }}
   APPROVED_UNTIL: ${{ vars.MITV_APPROVED_UNTIL }}

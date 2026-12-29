@@ -12,7 +12,7 @@ import zipfile
 
 from scripts import identity, policy, prepare, release, upstream
 
-REPO = "ExampleUser/mitv-launcher-build"
+REPO = "ExampleUser/HaloTV-MiTV"
 PIN = "ab" * 32
 LINK = "https://github.com/Null9797/halo-tv/issues/242#issuecomment-123"
 SOURCE = Path(os.environ.get("HALOTV_SOURCE", Path(__file__).resolve().parents[2] / "upstream"))
