@@ -1,4 +1,5 @@
-"""Verify HOME on a disposable Android 9 AVD in GitHub Actions."""
+"""Verify HOME on a disposable Android TV 9 AVD in GitHub Actions."""
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -15,7 +16,23 @@ else:
 AVD = "mitv-pie-check"
 PORT = "5580"
 HOME = f"{PACKAGE}/{ACTIVITY}"
-IMAGE = "system-images;android-28;google_apis;x86_64"
+IMAGE = "system-images;android-28;android-tv;x86"
+# Android SDK Preview License, June 2014. The project owner's consent is
+# limited to this exact text, this TV image and this repository, not forks.
+PREVIEW_LICENSE = "340b45ef25a625e98eb9efee13ecbc45fcb39447d0b82f1833b6bceb2120713f"
+
+
+def approved_prompt(output, env):
+    if (env.get("GITHUB_REPOSITORY_ID") != "1514801982"
+            or env.get("GITHUB_REPOSITORY_OWNER_ID") != "20007843"
+            or env.get("GITHUB_REF") != "refs/heads/main"
+            or output.count("Accept? (y/N)") != 1):
+        return False
+    start = output.find("To get started with the Android SDK Preview")
+    if start < 0:
+        return False
+    text = output[start:].split("Accept? (y/N)", 1)[0].strip().rstrip("-").strip()
+    return hashlib.sha256(" ".join(text.split()).encode()).hexdigest() == PREVIEW_LICENSE
 
 
 def adb(*args, check=True):
@@ -70,14 +87,15 @@ def exercise(apk, emulator):
         time.sleep(3)
     if (adb("emu", "avd", "name").splitlines()[0] != AVD
             or shell("getprop", "ro.kernel.qemu") != "1"
-            or shell("getprop", "ro.build.version.sdk") != "28"):
-        raise RuntimeError("Only the CI Android 9 emulator is eligible")
+            or shell("getprop", "ro.build.version.sdk") != "28"
+            or "android.software.leanback" not in shell("pm", "list", "features")):
+        raise RuntimeError("Only the CI Android TV 9 emulator is eligible")
     shell("input", "keyevent", "KEYCODE_WAKEUP")
     shell("wm", "dismiss-keyguard")
     shell("input", "keyevent", "KEYCODE_HOME")
     time.sleep(5)
     stock = resolve()
-    print(f"Android 9 original HOME: {stock}", flush=True)
+    print(f"Android TV 9 original HOME: {stock}", flush=True)
     if stock.startswith(("android/", PACKAGE + "/")) or "/" not in stock:
         raise RuntimeError("Expected a preinstalled launcher")
     result = adb("install", "-r", str(apk), check=False)
@@ -105,21 +123,27 @@ def exercise(apk, emulator):
 
 
 def prepare(sdk):
-    # Install only packages covered by the SDK licenses on this runner.
+    # Do not accept other licenses, including requirements for SDK tools.
     tools = sdk / "cmdline-tools/latest/bin"
     image = IMAGE
     subprocess.run(["java", "-version"], check=True)
     subprocess.run([tools / "sdkmanager", "--version"], check=True)
-    packages = [image]
+    packages = []
     if not (sdk / "emulator/emulator").exists():
         packages.append("emulator")
     if not (sdk / "platform-tools/adb").exists():
         packages.append("platform-tools")
-    run = subprocess.run([tools / "sdkmanager", *packages], stdout=subprocess.PIPE,
-                         text=True, stdin=subprocess.DEVNULL)
+    if packages:
+        subprocess.run([tools / "sdkmanager", *packages], stdout=subprocess.DEVNULL,
+                       check=True, stdin=subprocess.DEVNULL)
+    install = [tools / "sdkmanager", image]
+    run = subprocess.run(install, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    if approved_prompt(run.stdout, os.environ):
+        print("Accepting only the approved June 2014 Android SDK Preview License for the TV image")
+        run = subprocess.run(install, capture_output=True, text=True, input="y\n")
     if run.returncode or not sdk.joinpath(*image.split(";")).is_dir():
-        print(run.stdout[-1200:])
-        raise RuntimeError("Android 9 system image installation failed")
+        print(run.stdout[:280], run.stdout[-460:], run.stderr[-350:])
+        raise RuntimeError("Android TV 9 system image installation failed")
     subprocess.run([tools / "avdmanager", "create", "avd", "-n", AVD, "-k", image],
                    text=True, input="no\n", check=True)
     subprocess.run([sdk / "emulator/emulator", "-accel-check"], check=True)
