@@ -153,8 +153,26 @@ def prepare(sdk):
     if run.returncode or not sdk.joinpath(*image.split(";")).is_dir():
         print(run.stdout[:280], run.stdout[-460:], run.stderr[-350:])
         raise RuntimeError("Android TV 9 system image installation failed")
-    subprocess.run([tools / "avdmanager", "create", "avd", "-n", AVD, "-k", image],
-                   text=True, input="no\n", check=True)
+    avd_home = Path(os.environ["ANDROID_AVD_HOME"])
+    profile = avd_home / f"{AVD}.avd"
+    manager = tools / "avdmanager"
+    profiles = subprocess.check_output([manager, "list", "device", "-c"], text=True).splitlines()
+    device = next((name for name in ("tv_720p", "tv_1080p", "tv_4k") if name in profiles), None)
+    command = [manager, "create", "avd", "-n", AVD, "-k", image, "-p", profile]
+    if device:
+        command.extend(["--device", device])
+    subprocess.run(command, text=True, input="no\n", check=True)
+    if not (profile / "config.ini").is_file():
+        subprocess.run([manager, "list", "avd"], check=False)
+        raise RuntimeError("AVD manager did not create the TV profile")
+    # Some command-line tools register the descriptor in a different home
+    # from the emulator. Point at the exact AVD created above in that case.
+    descriptor = avd_home / f"{AVD}.ini"
+    if not descriptor.exists():
+        descriptor.write_text(f"avd.ini.encoding=UTF-8\npath={profile}\ntarget=android-28\n")
+    names = subprocess.check_output([sdk / "emulator/emulator", "-list-avds"], text=True)
+    if AVD not in names.splitlines():
+        raise RuntimeError("Emulator cannot see the generated AVD")
     subprocess.run([sdk / "emulator/emulator", "-accel-check"], check=True)
 
 
@@ -163,6 +181,10 @@ def main():
         raise SystemExit("CI-only test")
     root = Path(os.environ["RUNNER_TEMP"])
     sdk = Path(os.environ["ANDROID_HOME"])
+    config = root / "android-emulator"
+    (config / "avd").mkdir(parents=True, exist_ok=True)
+    os.environ.update(ANDROID_USER_HOME=str(config), ANDROID_EMULATOR_HOME=str(config),
+                      ANDROID_AVD_HOME=str(config / "avd"))
     if sys.argv[1:] == ["--prepare"]:
         prepare(sdk)
         apk = None
