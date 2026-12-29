@@ -23,8 +23,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.event_name == 'push' && 'mitv-verify' || 'mitv-release' }}
-  cancel-in-progress: false
+  group: ${{ github.event_name == 'push' && 'mitv-development' || 'mitv-release' }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 env:
   PYTHONDONTWRITEBYTECODE: '1'

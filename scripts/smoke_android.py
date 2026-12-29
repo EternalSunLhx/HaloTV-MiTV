@@ -35,8 +35,12 @@ def approved_prompt(output, env):
     return hashlib.sha256(" ".join(text.split()).encode()).hexdigest() == PREVIEW_LICENSE
 
 
+def adb_binary():
+    return Path(os.environ["ANDROID_HOME"]) / "platform-tools/adb"
+
+
 def adb(*args, check=True):
-    result = subprocess.run(["adb", "-s", "emulator-" + PORT, *args],
+    result = subprocess.run([adb_binary(), "-s", "emulator-" + PORT, *args],
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             timeout=70, text=True, check=check)
     return result.stdout.strip()
@@ -85,10 +89,12 @@ def exercise(apk, emulator):
         if time.monotonic() >= until:
             raise RuntimeError("Android 9 boot timed out")
         time.sleep(3)
-    if (adb("emu", "avd", "name").splitlines()[0] != AVD
-            or shell("getprop", "ro.kernel.qemu") != "1"
-            or shell("getprop", "ro.build.version.sdk") != "28"
-            or "android.software.leanback" not in shell("pm", "list", "features")):
+    name = adb("emu", "avd", "name").splitlines()[0]
+    emulator_flag = shell("getprop", "ro.kernel.qemu")
+    api = shell("getprop", "ro.build.version.sdk")
+    tv = "android.software.leanback" in shell("pm", "list", "features")
+    print(f"Emulator: {name}, qemu={emulator_flag}, API={api}, TV={tv}", flush=True)
+    if (name, emulator_flag, api, tv) != (AVD, "1", "28", True):
         raise RuntimeError("Only the CI Android TV 9 emulator is eligible")
     shell("input", "keyevent", "KEYCODE_WAKEUP")
     shell("wm", "dismiss-keyguard")
@@ -98,6 +104,9 @@ def exercise(apk, emulator):
     print(f"Android TV 9 original HOME: {stock}", flush=True)
     if stock.startswith(("android/", PACKAGE + "/")) or "/" not in stock:
         raise RuntimeError("Expected a preinstalled launcher")
+    if apk is None:
+        print("Android TV 9 preflight passed", flush=True)
+        return
     result = adb("install", "-r", str(apk), check=False)
     if "Success" not in result:
         raise RuntimeError("APK installation failed: " + result[-450:])
@@ -131,7 +140,7 @@ def prepare(sdk):
     packages = []
     if not (sdk / "emulator/emulator").exists():
         packages.append("emulator")
-    if not (sdk / "platform-tools/adb").exists():
+    if not adb_binary().exists():
         packages.append("platform-tools")
     if packages:
         subprocess.run([tools / "sdkmanager", *packages], stdout=subprocess.DEVNULL,
@@ -156,11 +165,12 @@ def main():
     sdk = Path(os.environ["ANDROID_HOME"])
     if sys.argv[1:] == ["--prepare"]:
         prepare(sdk)
-        return
-    apk = Path(sys.argv[1]).resolve(strict=True)
-    if not apk.is_relative_to((root / "rehearsal/dist").resolve()):
-        raise SystemExit("Only a disposable CI test build can be installed")
-    subprocess.run(["adb", "start-server"], check=True)
+        apk = None
+    else:
+        apk = Path(sys.argv[1]).resolve(strict=True)
+        if not apk.is_relative_to((root / "rehearsal/dist").resolve()):
+            raise SystemExit("Only a disposable CI test build can be installed")
+    subprocess.run([adb_binary(), "start-server"], check=True)
     with (root / "emulator.log").open("w") as log:
         emulator = subprocess.Popen([sdk / "emulator/emulator", "-avd", AVD, "-port", PORT,
                                      "-no-window", "-no-snapshot", "-no-boot-anim", "-no-audio",
@@ -170,9 +180,8 @@ def main():
         try:
             exercise(apk, emulator)
         except Exception:
-            for line in (root / "emulator.log").read_text(errors="replace").splitlines()[-25:]:
-                if any(word in line for word in ("ERROR", "WARNING", "PANIC", "FATAL")):
-                    print(line[:250])
+            for line in (root / "emulator.log").read_text(errors="replace").splitlines()[-15:]:
+                print(line[:200])
             raise
         finally:
             emulator.terminate()
