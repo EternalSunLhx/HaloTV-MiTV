@@ -294,7 +294,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          file="MiTV-$VERSION-standard.apk"
+          # Rename the signed draft attachment without changing the OTA URL in the APK.
+          file="HaloTV-MiTV-$VERSION-standard.apk"
+          mv -- "dist/MiTV-$VERSION-standard.apk" "dist/$file"
           (cd dist && sha256sum "$file" > SHA256SUMS.txt)
           gh release create "personal-$TAG" --draft --target "$GITHUB_SHA" \
             --title "HaloTV $VERSION · 小米电视自用版 ($CODE)" \

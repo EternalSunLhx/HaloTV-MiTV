@@ -104,8 +104,10 @@ def select_release(upstream, downstream, tag=None, personal=False):
             original = name.removeprefix("personal-")
             if not TAG.fullmatch(original):
                 continue
-            required = {f"MiTV-{version(original)}-standard.apk", CHECKSUMS}
-            if required <= assets(release).keys():
+            # Older personal drafts used the OTA filename. Count either exact name.
+            legacy = f"MiTV-{version(original)}-standard.apk"
+            uploaded = assets(release)
+            if CHECKSUMS in uploaded and (f"HaloTV-{legacy}" in uploaded or legacy in uploaded):
                 done.add(original)
             else:
                 incomplete.add(original)

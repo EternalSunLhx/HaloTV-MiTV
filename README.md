@@ -17,7 +17,8 @@
 | 版本 | 沿用上游 TV 版 versionName 和 versionCode，发布时要求两者递增 |
 | 来源 | 只取正式版 `v<版本>-halo` 的源码附件和校验清单 |
 | 收取更新 | 发布后，电视匿名访问 `https://github.com/EternalSunLhx/HaloTV-MiTV/releases/latest/download/update.json` |
-| 下载 | 固定到同仓库的版本标签和 `MiTV-<版本>-standard.apk` |
+| 自用草稿 | `HaloTV-MiTV-<版本>-standard.apk`，例如 `HaloTV-MiTV-5.4-standard.apk` |
+| 电视在线更新 | 5.4 客户端按版本标签校验下载地址，保留 `MiTV-<版本>-standard.apk` 路径 |
 
 只改应用包名和更新来源。守护注册、权限匹配和账号类型中的包名引用同步更新。更新器使用本仓库的地址和签名指纹，核验包名、版别、摘要、签名及版本号。保留上游名称、图标、横幅、文案、界面、功能、打赏入口、署名及许可声明。例如 5.4 的应用名为「HaloTV 5.4 元旦特别版」。
 

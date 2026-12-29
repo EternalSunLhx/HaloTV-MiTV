@@ -30,7 +30,7 @@ def built(v):
 
 def personal_draft(v):
     return tv(v, 1, tag_name=f"personal-v{v}-halo", draft=True, published_at=None,
-              assets=[{"name": f"MiTV-{v}-standard.apk"}, {"name": "SHA256SUMS.txt"}])
+              assets=[{"name": f"HaloTV-MiTV-{v}-standard.apk"}, {"name": "SHA256SUMS.txt"}])
 
 
 class DiscoveryTests(unittest.TestCase):
@@ -80,6 +80,12 @@ class DiscoveryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             upstream.select_release(self.items, history, "personal-v5.3-halo", personal=True)
 
+    def test_legacy_personal_draft_is_still_complete(self):
+        draft = personal_draft("5.4")
+        draft["assets"][0]["name"] = "MiTV-5.4-standard.apk"
+        self.assertEqual(upstream.select_release(self.items, [draft], personal=True), ("v5.4-halo", False))
+        self.assertEqual(upstream.select_release(self.items, [draft]), ("v5.4-halo", True))
+
     def test_incomplete_personal_draft_blocks_recreation_only_for_selected_version(self):
         for missing in (0, 1):
             draft = personal_draft("5.3")
@@ -92,7 +98,7 @@ class DiscoveryTests(unittest.TestCase):
                              ("v5.4-halo", True))
             self.assertEqual(upstream.select_release(self.items, history, "v5.3-halo"), ("v5.3-halo", True))
         bad = personal_draft("5.4")
-        bad["assets"][0]["name"] = "MiTV-5.3-standard.apk"
+        bad["assets"][0]["name"] = "HaloTV-MiTV-5.3-standard.apk"
         for draft in (bad, dict(bad, assets=[]), {"draft": True, "tag_name": "personal-v5.4-halo"}):
             with self.assertRaisesRegex(ValueError, "Incomplete personal draft"):
                 upstream.select_release(self.items, [draft], personal=True)
