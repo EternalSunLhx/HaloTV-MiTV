@@ -85,6 +85,14 @@ jobs:
         run: python3 scripts/upstream.py fetch --tag "$TAG" --dest "$RUNNER_TEMP/android"
       - name: Integration tests
         run: HALOTV_SOURCE="$RUNNER_TEMP/android" python3 -m unittest discover -s tests -v
+      - name: Prepare Android TV 9 with the runner SDK toolchain
+        if: needs.inspect.outputs.mode == 'build'
+        timeout-minutes: 8
+        run: |
+          if [[ ! -w /dev/kvm ]]; then
+            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          fi
+          python3 -u scripts/smoke_android.py --prepare
       - name: Install Android tools
         run: |
           echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
@@ -146,9 +154,6 @@ jobs:
         if: needs.inspect.outputs.mode == 'build'
         timeout-minutes: 12
         run: |
-          if [[ ! -w /dev/kvm ]]; then
-            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
-          fi
           python3 -u scripts/smoke_android.py "$RUNNER_TEMP/rehearsal/dist/MiTV-$VERSION-standard.apk"
           echo "Android TV 9 emulator · HOME after force-stop verified · stock launcher restored" >> "$GITHUB_STEP_SUMMARY"
       - name: Transfer only the unsigned APK for an approved publication

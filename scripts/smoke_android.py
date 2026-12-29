@@ -102,26 +102,44 @@ def exercise(apk):
     print("Original TV launcher restored without disabling it", flush=True)
 
 
+def prepare(sdk):
+    # Android's latest command-line tools use the runner JDK. Gradle uses 17 later.
+    tools = sdk / "cmdline-tools/latest/bin"
+    image = "system-images;android-28;android-tv;x86"
+    subprocess.run(["java", "-version"], check=True)
+    subprocess.run([tools / "sdkmanager", "--version"], check=True)
+    packages = [image]
+    if not (sdk / "emulator/emulator").exists():
+        packages.append("emulator")
+    if not (sdk / "platform-tools/adb").exists():
+        packages.append("platform-tools")
+    run = subprocess.run([tools / "sdkmanager", *packages], stdout=subprocess.PIPE,
+                         text=True, stdin=subprocess.DEVNULL)
+    if run.returncode or not (sdk / "system-images/android-28/android-tv/x86").is_dir():
+        print(run.stdout[-1200:])
+        raise RuntimeError("Android TV 9 system image installation failed")
+    subprocess.run([tools / "avdmanager", "create", "avd", "-n", AVD, "-k", image],
+                   text=True, input="no\n", check=True)
+    subprocess.run([sdk / "emulator/emulator", "-accel-check"], check=True)
+
+
 def main():
     if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_OS") != "Linux":
         raise SystemExit("CI-only test")
     root = Path(os.environ["RUNNER_TEMP"])
     sdk = Path(os.environ["ANDROID_HOME"])
+    if sys.argv[1:] == ["--prepare"]:
+        prepare(sdk)
+        return
     apk = Path(sys.argv[1]).resolve(strict=True)
     if not apk.is_relative_to((root / "rehearsal/dist").resolve()):
         raise SystemExit("Only a disposable CI test build can be installed")
-    image = "system-images;android-28;android-tv;x86"
-    tools = sdk / "cmdline-tools/latest/bin"
-    subprocess.run([tools / "sdkmanager", "emulator", "platform-tools", image],
-                   stdout=subprocess.DEVNULL, check=True)
-    subprocess.run([tools / "avdmanager", "create", "avd", "-n", AVD, "-k", image],
-                   text=True, input="no\n", stdout=subprocess.DEVNULL, check=True)
     subprocess.run(["adb", "start-server"], check=True)
     with (root / "emulator.log").open("w") as log:
         emulator = subprocess.Popen([sdk / "emulator/emulator", "-avd", AVD, "-port", PORT,
                                      "-no-window", "-no-snapshot", "-no-boot-anim", "-no-audio",
                                      "-gpu", "swiftshader_indirect", "-cores", "2", "-memory", "2048",
-                                     "-skin", "1280x720", "-no-metrics"],
+                                     "-skin", "1280x720"],
                                     stdout=log, stderr=subprocess.STDOUT)
         try:
             exercise(apk)
