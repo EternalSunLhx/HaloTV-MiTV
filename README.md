@@ -6,6 +6,112 @@
 
 本仓库保存打包脚本、自动化测试和构建中转公钥。应用编译与签名全部在 GitHub Actions 中完成。当前仅供个人适配和试用，公开发布默认关闭。
 
+## 安装与恢复
+
+**已安装本仓库的 HaloTV**，直接跳到[设置默认桌面](#设置默认桌面)。如果还没装，请先看[首次安装或从 Aerial 迁移](#首次安装或从-aerial-迁移)。要换回小米桌面，请看[恢复原厂桌面](#恢复原厂桌面)。
+
+以下示例针对小米 **MiTV-MFTP0 · Android 9 · 固件 6129**，使用电视的主用户 `0`。全程保留小米原厂桌面 `com.mitv.tvhome`，不要停用或卸载它。
+
+### 设置默认桌面
+
+**1. 确认电脑已连接电视。** 在电脑终端运行下面的命令。确认目标电视的状态为 `device`。如果显示 `unauthorized`，请在电视上确认调试授权。连接了多台设备时，先断开其他设备，或按 [ADB 设备选择说明](https://developer.android.com/tools/adb#directingcommands) 指定目标电视。
+
+```sh
+adb devices
+```
+
+确认电视[当前用户](https://android.googlesource.com/platform/frameworks/base/+/android-9.0.0_r1/services/core/java/com/android/server/am/ActivityManagerShellCommand.java#1558)的编号。如果结果不是 `0`，先确认该用户已安装 HaloTV，并将下文设置、查询和恢复命令中 `--user 0` 的数字换成实际编号。
+
+```sh
+adb shell am get-current-user
+```
+
+**2. 把 HaloTV 设为默认桌面。** 安装 APK 后还需要执行这一步。请复制完整组件名，保留斜杠后的 `app.orchard.tv.MainActivity`。
+
+```sh
+adb shell cmd package set-home-activity --user 0 com.ts.launcher/app.orchard.tv.MainActivity
+```
+
+[Android 9 的设置命令](https://android.googlesource.com/platform/frameworks/base/+/android-9.0.0_r1/services/core/java/com/android/server/pm/PackageManagerShellCommand.java#2114) 正常执行后会输出 `Success`。若报错，保留完整输出并查看[排查方法](#排查方法)。
+
+**3. 查询系统当前选择的桌面。** 这条命令只查询，不会改变设置。看输出的最后一行。
+
+```sh
+adb shell cmd package resolve-activity --brief --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME
+```
+
+| 最后一行 | 含义 |
+| --- | --- |
+| `com.ts.launcher/app.orchard.tv.MainActivity` | 系统已选中这个组件。确认安装的是本仓库的 HaloTV 后，继续用遥控器验证。 |
+| `com.mitv.tvhome/.MainActivityUserMode` | 系统仍选中小米桌面。请查看第 2 步的返回结果和下方排查方法。 |
+| 其他结果 | 尚未确认 HaloTV 是默认桌面。先查询可选桌面，保留现有桌面。 |
+
+**4. 用遥控器验证。** 打开任意应用，再短按一次 Home，确认显示 HaloTV。也可以用下面的命令模拟[短按 Home](https://developer.android.com/reference/android/view/KeyEvent#KEYCODE_HOME)。
+
+```sh
+adb shell input keyevent 3
+```
+
+再分别测试长按 Home 清理进程、重启电视。每次都观察实际回到哪个桌面，是否需要等待，并重复第 3 步。若先出现小米桌面、过一会儿才回到 HaloTV，请记录等待时间，单凭最终画面无法确认默认设置已保留。
+
+### 排查方法
+
+**设置失败或仍返回小米桌面。** 查询系统认可的 [HOME 候选项](https://android.googlesource.com/platform/frameworks/base/+/android-9.0.0_r1/services/core/java/com/android/server/pm/PackageManagerShellCommand.java#2560)，确认列表中有 `com.ts.launcher/app.orchard.tv.MainActivity`。
+
+```sh
+adb shell cmd package query-activities --brief --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME
+```
+
+如果没有该组件，请核对所装版本和应用是否启用。如果有该组件但系统仍选择小米桌面，检查电视设置中是否提供默认桌面选项。需要反馈时，请附上机型、固件、第 2 步的完整返回值、第 3 步结果和候选列表。
+
+**查询结果是 HaloTV，按 Home 却打开其他桌面。** 若其他桌面启用了 Home 键接管或桌面守护，先在相应应用中暂时关闭，再短按 Home。等画面稳定后，查看前台应用。
+
+```sh
+adb shell "dumpsys activity activities | grep -m 1 mResumedActivity"
+```
+
+**出现 `com.mitv.tvhome.permission.HOME_STATE`。** 此固件会拒绝 ADB 直接启动小米桌面。请用遥控器短按 Home 或执行第 4 步，再核对实际画面。无需额外授权。
+
+### 首次安装或从 Aerial 迁移
+
+先连接 ADB，执行上方第 3 步记录原桌面组件。再检查有没有同包名的应用。
+
+```sh
+adb shell pm path com.ts.launcher
+```
+
+如果输出 APK 路径，说明已有同包名应用。Aerial-MiTV 与本版使用相同包名和 HOME 组件，不能只凭路径或组件名区分。可查看版本并在电视应用管理中核对应用名称。
+
+```sh
+adb shell "dumpsys package com.ts.launcher | grep -E 'versionName=|versionCode='"
+```
+
+本仓库 5.4 版对应 `versionName=5.4` 和 `versionCode=443`。若已经安装本仓库的长期签名版，无需卸载，直接[设置默认桌面](#设置默认桌面)。若确认是 Aerial-MiTV 或临时签名试用版，请备份设置，[恢复原厂桌面](#恢复原厂桌面)并确认能正常使用，再从电视应用管理中卸载旧版。卸载会清除旧版数据。无法确认应用身份时请先保留它。
+
+首次安装时，先核对同一草稿中的 `SHA256SUMS.txt`，再在 APK 所在目录执行下面的命令。示例使用 5.4 自用草稿的文件名，其他版本请换成实际文件名。
+
+```sh
+adb install HaloTV-MiTV-5.4-standard.apk
+```
+
+安装成功后，回到[设置默认桌面](#设置默认桌面)完成设置。
+
+### 恢复原厂桌面
+
+**只在要换回小米桌面时执行。** 以下组件名仅适用于已确认原厂入口为 `com.mitv.tvhome/.MainActivityUserMode` 的电视。若第三方桌面接管了 Home 键，先在对应应用里暂时关闭按键接管和桌面守护。若当前 HOME 已经是小米桌面，跳过第一条命令。
+
+```sh
+adb shell cmd package set-home-activity --user 0 com.mitv.tvhome/.MainActivityUserMode
+```
+
+查询默认桌面，确认最后一行是 `com.mitv.tvhome/.MainActivityUserMode`。
+
+```sh
+adb shell cmd package resolve-activity --brief --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME
+```
+
+短按遥控器 Home，确认小米桌面能稳定显示。若打不开，请保留现有桌面和 ADB 连接，先在电视系统设置中恢复。
+
 ## 兼容范围
 
 目标机型为小米 MiTV-MFTP0，Android 9，固件 6129。已在这台电视上验证 Aerial-MiTV 可在保留小米原厂桌面的情况下成为默认 HOME。**本项目的构建尚未完成同机验证**，尤其需要测试重启、长按 Home 清理、回桌面和升级安装。
@@ -62,9 +168,18 @@
 验证时注入的临时证书仅在当前作业内使用。准备发布时，将正式签名密钥离线备份，限制 **Settings → Environments → mitv-release** 仅允许 main，按需设置审核人。本仓库已有长期密钥，请勿重新生成。以下创建命令只适用于尚无密钥的独立项目。
 
 ```sh
-keytool -genkeypair -keystore mitv-release.p12 -storetype PKCS12 -alias mitv-release \
-  -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=MiTV Release"
+keytool -genkeypair -keystore mitv-release.p12 -storetype PKCS12 -alias mitv-release -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=MiTV Release"
+```
+
+导出公钥证书。
+
+```sh
 keytool -exportcert -keystore mitv-release.p12 -alias mitv-release -file mitv-release.der
+```
+
+计算证书指纹。
+
+```sh
 python3 -c "import hashlib; print(hashlib.sha256(open('mitv-release.der','rb').read()).hexdigest())"
 ```
 
@@ -80,35 +195,14 @@ python3 -c "import hashlib; print(hashlib.sha256(open('mitv-release.der','rb').r
 
 固定使用同一签名，否则电视无法覆盖升级。若许可失效，清空授权变量、关闭发布并按约定处理既有发行物。
 
-## 安装与恢复
-
-1. 首次安装前先备份第三方桌面设置，保留小米原厂桌面、遥控器和 ADB 恢复通道。用下方命令记录 HOME 和同包应用。遇到陌生的系统包请停止操作。
-2. Aerial-MiTV 也使用 `com.ts.launcher`。不同签名无法覆盖安装。若它是当前 HOME，先恢复原厂桌面并验证能打开，再通过电视应用管理卸载已确认的旧第三方桌面。卸载会清除该应用的数据。
-3. 获准发布后从同一 Release 获取标准版 APK 与校验清单，核对后安装。通过系统设置选择新桌面，复查 HOME，测试短按、长按清理及重启。切勿停用或卸载原厂桌面。
-
-```sh
-adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME
-adb shell pm path com.ts.launcher
-```
-
-以下步骤仅适用于已核实原厂组件为 `com.mitv.tvhome/.MainActivityUserMode` 的 MiTV-MFTP0 固件 6129。恢复时，若第三方桌面已接管 Home 键，先在该应用里暂时关闭桌面守护和按键接管。若上方查询已经返回原厂组件，请跳过设置命令。
-
-```sh
-adb shell cmd package set-home-activity --user 0 com.mitv.tvhome/.MainActivityUserMode
-adb shell cmd package resolve-activity --brief --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME
-```
-
-确认查询返回原厂组件后，短按一次遥控器 Home，也可用下面的命令模拟[系统 Home 键](https://developer.android.com/reference/android/view/KeyEvent#KEYCODE_HOME)。等画面稳定后，第二条命令可用于在 macOS 或 Linux 上核对前台应用。
-
-```sh
-adb shell input keyevent 3
-adb shell dumpsys activity activities | grep -m 1 'mResumedActivity'
-```
-
-在这台电视上，ADB 直接用 `am start` 启动原厂 HOME 会因缺少 `com.mitv.tvhome.permission.HOME_STATE` 被拒绝。该报错只说明直接启动失败，不能据此判断默认桌面是否设置成功。无需给 ADB 授权。请以电视实际显示小米桌面且保持稳定为准，前台包名应为 `com.mitv.tvhome`。若设置失败或原厂桌面打不开，请保留现有桌面和 ADB 连接，先在电视系统设置中恢复。
-
 ## 开发检查
 
-Python 3.11 及以上，仅使用标准库。在本仓库根目录执行 `python3 -m unittest discover -s tests -v`。可将 `HALOTV_SOURCE` 指向刚解压的正式版源码根目录，以增加真实源码集成测试。测试在临时副本中执行，不调用 Gradle、ADB 或发布接口。
+Python 3.11 及以上，仅使用标准库。在本仓库根目录执行以下命令。
+
+```sh
+python3 -m unittest discover -s tests -v
+```
+
+可将 `HALOTV_SOURCE` 指向刚解压的正式版源码根目录，以增加真实源码集成测试。测试在临时副本中执行，不调用 Gradle、ADB 或发布接口。
 
 本仓库原创内容的许可见 [LICENSE](LICENSE)。获准发行后，请使用发布页中的 `MiTV-<版本>-source.zip` 查阅对应应用源码、构建说明、改动和版权文件。GitHub 自动生成的源码包只含本工具。
