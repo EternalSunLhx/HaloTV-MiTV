@@ -120,7 +120,7 @@ class ReleaseTest(unittest.TestCase):
             (src / "app").mkdir(parents=True)
             (src / "app/build.gradle.kts").write_bytes(b"stub")
             (src / "LICENSE-HaloTV.md").write_bytes(b"fixture")
-            bundle = folder / "MiTV-5.4-source.zip"
+            bundle = folder / "HaloTV-MiTV-5.4-source.zip"
             apk = folder / "MiTV-5.4-standard.apk"
             apk.write_bytes(b"synthetic unit test fixture")
             prepare.save_source(src, bundle, REPO, "5.4", PIN, 443)
@@ -135,7 +135,8 @@ class ReleaseTest(unittest.TestCase):
             hashes = (folder / "SHA256SUMS.txt").read_bytes()
             for path in (apk, bundle, folder / "update.json"):
                 self.assertEqual(upstream.checksum(hashes, path.name), release.sha256(path))
-            self.assertIn(bundle.name, (folder / "notes.md").read_text("utf-8"))
+            self.assertIn(f"https://github.com/{REPO}/releases/download/v5.4-halo/{bundle.name}",
+                          (folder / "notes.md").read_text("utf-8"))
 
 
 @unittest.skipUnless((SOURCE / "app/build.gradle.kts").exists(), "Set HALOTV_SOURCE for integration")
@@ -180,10 +181,12 @@ class RealSourceTest(unittest.TestCase):
                     b'>app.halotv.launcher<', b'>com.ts.launcher<')
                 self.assertEqual((target / path).read_bytes(), expected)
             with zipfile.ZipFile(bundle) as z:
-                base = f"MiTV-{version}/android"
+                root = f"HaloTV-MiTV-{version}"
+                self.assertEqual({item.split("/")[0] for item in z.namelist()}, {root})
+                base = f"{root}/android"
                 self.assertIn(PIN, z.read(f"{base}/app/build.gradle.kts").decode())
                 self.assertIn(REPO, z.read(f"{base}/{identity.JAVA.as_posix()}/update/Updates.kt").decode())
-                self.assertNotIn(f"MiTV-{version}/automation/scripts/branding.py", z.namelist())
+                self.assertNotIn(f"{root}/automation/scripts/branding.py", z.namelist())
                 for path in ("LICENSE-HaloTV.md", "NOTICE.md"):
                     self.assertEqual(z.read(f"{base}/{path}"), (SOURCE / path).read_bytes())
             for flavor in ("independent", "main"):

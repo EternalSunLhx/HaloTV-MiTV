@@ -150,7 +150,7 @@ jobs:
             pin=$(keytool -exportcert -keystore "$tmp/test.p12" -alias test \
               -storepass:file "$tmp/password" | sha256sum | cut -d' ' -f1)
             echo "test_cert=$pin" >> "$GITHUB_OUTPUT"
-            options+=(--bundle "$tmp/dist/MiTV-$VERSION-source.zip")
+            options+=(--bundle "$tmp/dist/HaloTV-MiTV-$VERSION-source.zip")
           fi
           python3 scripts/prepare.py --source "$RUNNER_TEMP/android" \
             --repo "$GITHUB_REPOSITORY" --version "$VERSION" --cert "$pin" "${options[@]}"
@@ -252,7 +252,7 @@ jobs:
           mkdir dist
           python3 scripts/upstream.py fetch --tag "$TAG" --dest "$RUNNER_TEMP/source"
           python3 scripts/prepare.py --source "$RUNNER_TEMP/source" --repo "$GITHUB_REPOSITORY" \
-            --version "$VERSION" --cert "$CERT" --bundle "dist/MiTV-$VERSION-source.zip"
+            --version "$VERSION" --cert "$CERT" --bundle "dist/HaloTV-MiTV-$VERSION-source.zip"
       - name: Verify source and APK again on this clean runner
         env:
           ORIGINAL_TREE: ${{ needs.build.outputs.tree }}
@@ -320,7 +320,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "HaloTV $VERSION · 小米电视标准版（第三方修改版）" \
-            --notes-file dist/notes.md "dist/MiTV-$VERSION-standard.apk" "dist/MiTV-$VERSION-source.zip" \
+            --notes-file dist/notes.md "dist/MiTV-$VERSION-standard.apk" "dist/HaloTV-MiTV-$VERSION-source.zip" \
             dist/update.json dist/SHA256SUMS.txt
           [[ "$(gh release view "$TAG" --json assets --jq '[.assets[] | select(.state == "uploaded")] | length')" == 4 ]]
           gh release edit "$TAG" --draft=false --latest

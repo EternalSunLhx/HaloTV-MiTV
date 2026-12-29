@@ -50,13 +50,14 @@ def write_assets(folder, repo, version, code, cert, authorization):
         raise ValueError("Invalid certificate fingerprint or versionCode")
     url = f"https://github.com/{repo}/releases/download/{tag}"
     apk = folder / f"MiTV-{version}-standard.apk"
-    source = folder / f"MiTV-{version}-source.zip"
+    source_root = f"HaloTV-MiTV-{version}"
+    source = folder / f"{source_root}-source.zip"
     if not 0 < apk.stat().st_size <= 64 * 1024 * 1024:
         raise ValueError("APK outside of the TV updater's size bounds")
     with zipfile.ZipFile(source) as archive:
         for item in ("BUILD.md", "android/LICENSE-HaloTV.md", "android/app/build.gradle.kts",
                      "automation/scripts/prepare.py", "automation/.github/workflows/launcher.yml"):
-            archive.getinfo(f"MiTV-{version}/{item}")
+            archive.getinfo(f"{source_root}/{item}")
         if archive.testzip() is not None:
             raise ValueError("Damaged source archive")
     notice = "第三方修改版，非 HaloTV 官方发行"

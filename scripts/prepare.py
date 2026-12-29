@@ -16,7 +16,7 @@ def save_source(root, bundle, repo, version, cert, code):
     project = Path(__file__).resolve().parents[1]
     if bundle.resolve().is_relative_to(root.resolve()):
         raise ValueError("Choose an output location outside the source tree")
-    base = f"MiTV-{version}"
+    base = f"HaloTV-MiTV-{version}"
     instructions = f"""# HaloTV {version} · 小米电视标准版
 
 **第三方修改版，非 HaloTV 官方发行**
@@ -28,7 +28,11 @@ android 目录包含应用补丁后的完整源码和上游声明。automation �
 签名证书 SHA-256 为 {cert.lower()}。仅分发公钥指纹。
 
 使用 JDK 17、Android SDK 36 和 Build Tools 36.0.0，在 android 目录执行
-`bash gradlew --no-daemon -PunsignedCheck=true :app:assembleStandardRelease`。
+
+```sh
+bash gradlew --no-daemon -PunsignedCheck=true :app:assembleStandardRelease
+```
+
 自签前请在 app/build.gradle.kts 将 HALO_CERT 中的上述指纹替换为自己证书的 SHA-256 小写十六进制。
 用 apksigner 签署 app/build/outputs/apk/standard/release/ 里的未签名 APK。
 自签版不能接收本仓库的签名更新。自用、许可范围和重新构建细节见 automation/README.md 及 android/LICENSE-SCOPE.md。
