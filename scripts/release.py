@@ -96,9 +96,14 @@ if __name__ == "__main__":
     parser.add_argument("--version", required=True)
     parser.add_argument("--code", required=True, type=int)
     parser.add_argument("--cert", required=True)
-    parser.add_argument("--authorization", required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--authorization")
+    mode.add_argument("--rehearse", action="store_true", help="Check files locally without publishing")
     args = parser.parse_args()
     identity.validate_repo(args.repo)
     upstream.version(f"v{args.version}-halo")
-    check_previous(args.repo, args.version, args.code, args.cert.lower())
-    write_assets(args.folder, args.repo, args.version, args.code, args.cert.lower(), args.authorization)
+    if not args.rehearse:
+        check_previous(args.repo, args.version, args.code, args.cert.lower())
+    write_assets(args.folder, args.repo, args.version, args.code, args.cert.lower(), args.authorization or "#test-only")
+    if args.rehearse:
+        (args.folder / "notes.md").write_text("Temporary verification only. Do not publish.\n", encoding="utf-8")

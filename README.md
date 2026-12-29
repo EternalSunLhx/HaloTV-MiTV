@@ -4,7 +4,7 @@
 
 维护者 [EternalSunLhx](https://github.com/EternalSunLhx) · [HaloTV 上游](https://github.com/Null9797/halo-tv) · [授权申请 #242](https://github.com/Null9797/halo-tv/issues/242) · [上游许可](https://github.com/Null9797/halo-tv/blob/main/LICENSE-HaloTV.md)
 
-本仓库只保存独立构建脚本、资源生成器和测试。默认仅检测上游版本和运行离线测试。提交申请不代表已经获准。未经明确授权，保持云端改版构建、上传和发布关闭。
+本仓库只保存独立构建脚本、资源生成器和测试。开发验证在一次性 GitHub Actions 运行器里完成，使用临时测试签名。验证任务不会上传 APK、应用源码、密钥或创建 Release。提交申请不代表已经获准，正式签名和发布默认关闭。
 
 ## 兼容范围
 
@@ -23,8 +23,9 @@
 
 ## 工作流
 
-- 推送 main 时运行测试和版本检测。每小时第 17 分钟检查上游。首次取最新正式版，以后每次处理一个尚未发布的后续版本，忽略草稿和预发布。
-- 手动进入 **Actions → TV launcher → Run workflow**，可填 `v5.4-halo`。默认为检查或获授权后的无签名验证。已发布的版本会跳过。
+- 代码推送到 main 时，使用一次性证书验证标准版编译、HOME 入口、签名、对应源码压缩包和更新清单。仅文档改动跳过构建。
+- 手动进入 **Actions → TV launcher → Run workflow**，可填 `v5.4-halo`。默认仅验证，不勾选 publish 即可。验证可重复执行，不会读取正式签名密钥。
+- 每小时第 17 分钟检测上游正式版。未经配置时只检测版本和运行离线测试。获准并启用分发后，首次取最新正式版，此后每次处理一个尚未发布的后续版本，忽略草稿和预发布。
 - 校验官方源码附件的 SHA-256，解压进临时目录。许可条款、更新代码或预期补丁位置发生未适配的变化时停止，核对后再调整。上游没有发布所需的源码附件时不会用主分支代替。
 - 获准发布时，Gradle 仅在无签名密钥的作业中运行。新的 runner 重新生成源码并比对构建前的文件树，核对未签名 APK，签名并复核。发布前检查前一版本的清单与证书。
 - 先创建草稿，确认 APK、对应源码包、`update.json` 和 `SHA256SUMS.txt` 全部上传后才设为 Latest。若中途留下草稿，先核实并处理草稿。不要重用已发布的版本或覆盖旧附件。
@@ -47,7 +48,7 @@
 | `MITV_NAME_APPROVED` | 仅在作者明确允许使用上游应用名称公开发行后设为 `true`，缺省时不发布 |
 | `MITV_PUBLISH` | 最后才设为 `true`，开启定时发布。手动发布还需勾选 publish |
 
-在授权范围内先手动跑一次无签名构建。该模式不上传 APK，无指纹时使用仅供验证的占位值。准备发布时，将签名密钥离线备份，限制 **Settings → Environments → mitv-release** 仅允许 main，按需设置审核人。下面的命令只用于在可信设备上首次创建密钥和导出公钥指纹，应用编译全部在云端完成。
+验证时注入的临时证书仅在当前作业内使用。准备发布时，将正式签名密钥离线备份，限制 **Settings → Environments → mitv-release** 仅允许 main，按需设置审核人。下面的命令只用于在可信设备上首次创建密钥和导出公钥指纹，应用编译全部在云端完成。
 
 ```sh
 keytool -genkeypair -keystore mitv-release.p12 -storetype PKCS12 -alias mitv-release \

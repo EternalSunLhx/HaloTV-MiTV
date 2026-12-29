@@ -3,6 +3,9 @@ name: TV launcher
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - '**.md'
+      - LICENSE
   schedule:
     - cron: '17 * * * *'
   workflow_dispatch:
@@ -82,22 +85,38 @@ jobs:
         run: python3 scripts/upstream.py fetch --tag "$TAG" --dest "$RUNNER_TEMP/android"
       - name: Integration tests
         run: HALOTV_SOURCE="$RUNNER_TEMP/android" python3 -m unittest discover -s tests -v
-      - id: prepare
-        name: Apply identity, updater and resource changes
-        run: |
-          # A disposable pin is allowed only in a non-distributed build.
-          pin="${CERT:-$(printf '00%.0s' {1..32})}"
-          python3 scripts/prepare.py --source "$RUNNER_TEMP/android" \
-            --repo "$GITHUB_REPOSITORY" --version "$VERSION" --cert "$pin"
       - name: Install Android tools
         run: |
           echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
           echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
+      - id: prepare
+        name: Apply identity, updater and resource changes
+        env:
+          MODE: ${{ needs.inspect.outputs.mode }}
+        run: |
+          pin="$CERT"
+          options=()
+          if [[ "$MODE" == "build" ]]; then
+            umask 077
+            tmp="$RUNNER_TEMP/rehearsal"
+            mkdir -p "$tmp/dist"
+            openssl rand -hex 32 > "$tmp/password"
+            keytool -genkeypair -storetype PKCS12 -keystore "$tmp/test.p12" -alias test \
+              -storepass:file "$tmp/password" -keyalg RSA -keysize 3072 -validity 2 -dname "CN=Local verification"
+            pin=$(keytool -exportcert -keystore "$tmp/test.p12" -alias test \
+              -storepass:file "$tmp/password" | sha256sum | cut -d' ' -f1)
+            echo "test_cert=$pin" >> "$GITHUB_OUTPUT"
+            options+=(--bundle "$tmp/dist/MiTV-$VERSION-source.zip")
+          fi
+          python3 scripts/prepare.py --source "$RUNNER_TEMP/android" \
+            --repo "$GITHUB_REPOSITORY" --version "$VERSION" --cert "$pin" "${options[@]}"
       - name: Build unsigned Standard only
+        shell: bash
         run: |
           cd "$RUNNER_TEMP/android"
-          bash ./gradlew --no-daemon --max-workers=2 -PunsignedCheck=true :app:assembleStandardRelease
+          bash ./gradlew --no-daemon --max-workers=2 --console=plain -PunsignedCheck=true :app:assembleStandardRelease \
+            2>&1 | grep --line-buffered -E '^([>]|FAILURE:|e: |ERROR:|BUILD |\* What went wrong:|[[:space:]]*> |Execution failed|Could not|Downloading |[a-zA-Z.]*Exception)'
       - name: Check unsigned APK
         env:
           CODE: ${{ steps.prepare.outputs.code }}
@@ -106,6 +125,23 @@ jobs:
           [[ ${#files[@]} -eq 1 && -f "${files[0]}" && ! -L "${files[0]}" ]]
           cp "${files[0]}" "$RUNNER_TEMP/standard.apk"
           python3 scripts/verify_apk.py "$RUNNER_TEMP/standard.apk" --unsigned --code "$CODE" --version "$VERSION"
+      - name: Rehearse signing and update assets without uploading
+        if: needs.inspect.outputs.mode == 'build'
+        env:
+          CODE: ${{ steps.prepare.outputs.code }}
+          TEST_CERT: ${{ steps.prepare.outputs.test_cert }}
+        run: |
+          set -euo pipefail
+          tmp="$RUNNER_TEMP/rehearsal"
+          apk="$tmp/dist/MiTV-$VERSION-standard.apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign --ks "$tmp/test.p12" --ks-key-alias test \
+            --ks-pass "file:$tmp/password" --v1-signing-enabled true --v2-signing-enabled true \
+            --v4-signing-enabled false --out "$apk" "$RUNNER_TEMP/standard.apk"
+          python3 scripts/verify_apk.py "$apk" --cert "$TEST_CERT" --code "$CODE" --version "$VERSION"
+          python3 scripts/release.py --folder "$tmp/dist" --repo "$GITHUB_REPOSITORY" --version "$VERSION" \
+            --code "$CODE" --cert "$TEST_CERT" --rehearse
+          (cd "$tmp/dist" && sha256sum --check SHA256SUMS.txt)
+          echo "Standard $VERSION ($CODE) · com.ts.launcher · temporary signer verified · no files published" >> "$GITHUB_STEP_SUMMARY"
       - name: Transfer only the unsigned APK for an approved publication
         id: upload
         if: needs.inspect.outputs.mode == 'publish'

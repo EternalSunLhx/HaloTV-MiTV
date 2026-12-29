@@ -29,7 +29,7 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual(self.mode(), "publish")
         self.assertEqual(self.mode(APPROVED_TAGS="*", APPROVED_UNTIL="unlimited"), "publish")
         for key, value in dict(GITHUB_REF="refs/heads/test", NEEDED="false", APPROVED_TAGS="v5.5-halo",
-                               APPROVED_UNTIL="", AUTHORIZATION_URL="", GITHUB_EVENT_NAME="push",
+                               APPROVED_UNTIL="", AUTHORIZATION_URL="", GITHUB_EVENT_NAME="pull_request",
                                ENABLE_PUBLISH="false").items():
             with self.subTest(key=key):
                 self.assertEqual(self.mode(**{key: value}), "check")
@@ -40,18 +40,22 @@ class PolicyTest(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 self.mode(**{key: value})
 
-    def test_manual_is_unsigned_by_default(self):
+    def test_isolated_rehearsal_never_publishes(self):
         manual = {"GITHUB_EVENT_NAME": "workflow_dispatch"}
-        self.assertEqual(self.mode(**manual, APPROVED_TAGS=""), "check")
+        self.assertEqual(self.mode(**manual, APPROVED_TAGS=""), "build")
         self.assertEqual(self.mode(**manual), "build")
-        self.assertEqual(self.mode(**manual, REQUEST_PUBLISH="true", ENABLE_PUBLISH=""), "build")
+        self.assertEqual(self.mode(GITHUB_EVENT_NAME="push", REQUEST_PUBLISH="true"), "build")
+        self.assertEqual(self.mode(GITHUB_EVENT_NAME="push", CERT="", AUTHORIZATION_URL=""), "build")
+        self.assertEqual(self.mode(**manual, GITHUB_REF="refs/heads/other"), "check")
+        self.assertEqual(self.mode(**manual, REQUEST_PUBLISH="true", ENABLE_PUBLISH=""), "check")
+        self.assertEqual(self.mode(**manual, REQUEST_PUBLISH="true", AUTHORIZATION_URL=""), "check")
         self.assertEqual(self.mode(**manual, REQUEST_PUBLISH="true"), "publish")
 
     def test_publishing_with_upstream_name_requires_explicit_permission(self):
         for value in ("", "false"):
             self.assertEqual(self.mode(NAME_APPROVED=value), "check")
             self.assertEqual(self.mode(GITHUB_EVENT_NAME="workflow_dispatch", REQUEST_PUBLISH="true",
-                                       NAME_APPROVED=value), "build")
+                                       NAME_APPROVED=value), "check")
 
 
 class IdentityTest(unittest.TestCase):
