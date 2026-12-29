@@ -82,6 +82,8 @@ jobs:
         with:
           persist-credentials: false
       - name: Fetch the official source and verify the digest
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: python3 scripts/upstream.py fetch --tag "$TAG" --dest "$RUNNER_TEMP/android"
       - name: Integration tests
         run: HALOTV_SOURCE="$RUNNER_TEMP/android" python3 -m unittest discover -s tests -v
@@ -198,6 +200,8 @@ jobs:
           path: ${{ runner.temp }}/input
       - name: Regenerate the exact corresponding source without running upstream Gradle
         id: prepare
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           mkdir dist
           python3 scripts/upstream.py fetch --tag "$TAG" --dest "$RUNNER_TEMP/source"
@@ -231,6 +235,7 @@ jobs:
             --out "dist/MiTV-$VERSION-standard.apk" "$RUNNER_TEMP/input/standard.apk"
       - name: Verify signer, prevent rollback and generate update.json
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           CODE: ${{ steps.prepare.outputs.code }}
         run: |
           python3 scripts/verify_apk.py "dist/MiTV-$VERSION-standard.apk" --cert "$CERT" --code "$CODE" --version "$VERSION" --repo "$GITHUB_REPOSITORY"
