@@ -81,39 +81,57 @@ def releases(repo):
 def official(release):
     return (not release.get("draft") and not release.get("prerelease")
             and bool(release.get("published_at"))
-            and TAG.fullmatch(release.get("tag_name", "")) is not None)
+            and TAG.fullmatch(release.get("tag_name") or "") is not None)
 
 
 def assets(release):
-    return {a["name"]: a for a in release["assets"] if a.get("state", "uploaded") == "uploaded"}
+    return {a["name"]: a for a in release.get("assets", []) if a.get("state", "uploaded") == "uploaded"}
 
 
-def select_release(upstream, downstream, tag=None):
+def select_release(upstream, downstream, tag=None, personal=False):
     # GitHub returns published_at in UTC ISO-8601. Creation order may differ.
-    done = {r["tag_name"] for r in downstream if official(r) and "update.json" in assets(r)}
+    done = set()
+    incomplete = set()
+    for release in downstream:
+        if official(release) and "update.json" in assets(release):
+            done.add(release["tag_name"])
+        elif personal and release.get("draft"):
+            # The authenticated caller can see its own drafts. Never count them
+            # as public releases or pass their private tag to the source fetcher.
+            name = release.get("tag_name") or ""
+            if not name.startswith("personal-"):
+                continue
+            original = name.removeprefix("personal-")
+            if not TAG.fullmatch(original):
+                continue
+            required = {f"MiTV-{version(original)}-standard.apk", CHECKSUMS}
+            if required <= assets(release).keys():
+                done.add(original)
+            else:
+                incomplete.add(original)
     candidates = sorted(
         (r["published_at"], r["tag_name"]) for r in upstream
-        if official(r) and filename(r["tag_name"]) in assets(r)
+        if official(r) and {filename(r["tag_name"]), CHECKSUMS} <= assets(r).keys()
     )
+    if not candidates:
+        raise ValueError("No stable TV release with source archive and checksums found")
     if tag:
         version(tag)
         if tag not in {name for _, name in candidates}:
             raise ValueError(f"Official TV release not found: {tag}")
-        return tag, tag not in done
-    if not candidates:
-        raise ValueError("No official TV source archive found")
-    # Bootstrap from the newest release; thereafter advance one release per run.
-    previous = max((r for r in candidates if r[1] in done), default=None)
-    if previous:
-        for release in candidates:
-            if release > previous:
-                return release[1], True
-    latest = candidates[-1][1]
-    return latest, latest not in done
+    else:
+        # Bootstrap from the newest release; thereafter advance one release per run.
+        previous = max((r for r in candidates if r[1] in done), default=None)
+        tag = candidates[-1][1]
+        if previous:
+            tag = next((name for date, name in candidates if (date, name) > previous), tag)
+    if tag in incomplete:
+        raise ValueError(f"Incomplete personal draft personal-{tag}: review the APK and checksums before retrying")
+    return tag, tag not in done
 
 
-def discover(repo, tag):
-    selected, needed = select_release(releases(UPSTREAM), releases(repo), tag)
+def discover(repo, tag, personal=False):
+    selected, needed = select_release(releases(UPSTREAM), releases(repo), tag, personal=personal)
     lines = f"tag={selected}\nversion={version(selected)}\nneeded={str(needed).lower()}\n"
     print(lines, end="")
     if output := os.getenv("GITHUB_OUTPUT"):
@@ -219,6 +237,7 @@ def main():
     find = commands.add_parser("discover")
     find.add_argument("--repo", required=True)
     find.add_argument("--tag")
+    find.add_argument("--personal", action="store_true", help="Count completed personal drafts as built")
     fetch = commands.add_parser("fetch")
     fetch.add_argument("--tag", required=True)
     fetch.add_argument("--dest", required=True, type=Path)
@@ -227,7 +246,7 @@ def main():
     args = parser.parse_args()
     try:
         if args.action == "discover":
-            discover(args.repo, args.tag)
+            discover(args.repo, args.tag, personal=args.personal)
         else:
             data = release_files(args.tag, args.archive, args.checksums)
             unpack(data, args.dest)

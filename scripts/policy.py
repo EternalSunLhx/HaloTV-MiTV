@@ -10,7 +10,7 @@ else:
     from upstream import version
 
 
-def decide(env, today):
+def public_or_test(env, today):
     tag = env["TAG"]
     version(tag)
     if env.get("GITHUB_REF") != "refs/heads/main":
@@ -38,13 +38,30 @@ def decide(env, today):
         return "check"
     if end != "unlimited" and datetime.date.fromisoformat(end) < today:
         raise ValueError("Written authorization has expired")
-    # The original proposal used an independent name. Distribution under the
-    # upstream name needs to be covered explicitly by the maintainer's grant.
-    if env.get("ENABLE_PUBLISH") != "true" or env.get("NAME_APPROVED") != "true":
+    if any(env.get(key) != "true" for key in ("ENABLE_PUBLISH", "NAME_APPROVED", "ICON_APPROVED")):
         return "check"
     if not re.fullmatch(r"[A-Fa-f0-9]{64}", env.get("CERT", "")):
         raise ValueError("Missing signing certificate SHA-256")
     return "publish"
+
+
+def decide(env, today):
+    # A personal draft never doubles as the public release. The two paths
+    # have different tags, approval conditions and idempotence checks.
+    event = env.get("GITHUB_EVENT_NAME")
+    requested = event == "workflow_dispatch" and env.get("REQUEST_PERSONAL") == "true"
+    if requested and env.get("REQUEST_PUBLISH") == "true":
+        raise ValueError("Choose a personal draft or a public release, not both")
+    mode = public_or_test(env, today)
+    if mode == "publish" or not (event == "schedule" or requested):
+        return mode
+    if (env.get("GITHUB_REPOSITORY_ID") == "1514801982"
+            and env.get("GITHUB_REPOSITORY") == "EternalSunLhx/HaloTV-MiTV"
+            and env.get("GITHUB_REF") == "refs/heads/main"
+            and env.get("PERSONAL_ENABLED") == "true"
+            and re.fullmatch(r"[a-f0-9]{64}", env.get("CERT", ""))):
+        return "personal"
+    return "check"
 
 
 if __name__ == "__main__":

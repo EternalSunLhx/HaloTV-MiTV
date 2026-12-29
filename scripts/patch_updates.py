@@ -7,7 +7,6 @@ network access, signing data or device access is needed by this patch.
 import hashlib
 from pathlib import Path
 import re
-from xml.etree import ElementTree as ET
 
 
 MAIN = Path("app/src/main")
@@ -32,7 +31,8 @@ def _once(text: str, old: str, new: str) -> str:
     return text.replace(old, new)
 
 
-_CONSTANTS = '''    const val RELEASES_PAGE = "https://github.com/@REPO@/releases"
+_CONSTANTS = '''    private const val RELEASE_API = "https://api.github.com/repos/@REPO@/releases/latest"
+    const val RELEASES_PAGE = "https://github.com/@REPO@/releases"
     private const val MANIFEST_URL = "$RELEASES_PAGE/latest/download/update.json"
     private const val SOURCE_ID = "mitv-v1:@REPO@"
     private val versionFormat = Regex("[0-9]+(?:[.][0-9]+){1,3}")
@@ -96,7 +96,7 @@ _FEED = r'''    private fun apkLocation(version: String): String {
             repeat(3) {
                 request.instanceFollowRedirects = false
                 request.useCaches = false
-                request.setRequestProperty("User-Agent", "MiTV-Updates")
+                request.setRequestProperty("User-Agent", "Halo-TV-Updater")
                 LegacyUpdateTls.configure(appContext, request)
                 if (request.responseCode !in setOf(301, 302, 303, 307, 308)) return request
                 val location = checkNotNull(request.getHeaderField("Location"))
@@ -115,11 +115,26 @@ _FEED = r'''    private fun apkLocation(version: String): String {
         }
     }
 
-    private fun readManifest(): String {
-        val c = followRelease((URL(MANIFEST_URL).openConnection() as HttpURLConnection).apply {
+    private fun readWebsiteRelease(): Release = parseRelease(read(MANIFEST_URL))
+
+    // Keep the original latest-release fallback. Only use its tag to retrieve
+    // the same checked manifest from this repository, never an arbitrary URL.
+    private fun readLatestRelease(): Release {
+        val json = JSONObject(read(RELEASE_API))
+        check(!json.optBoolean("prerelease", false) && !json.optBoolean("draft", false)) { "no stable release" }
+        val tag = json.getString("tag_name")
+        val version = tag.removePrefix("v").removeSuffix("-halo")
+        require(versionFormat.matches(version) && tag == "v$version-halo")
+        val offer = parseRelease(read("$RELEASES_PAGE/download/$tag/update.json"))
+        require(offer.version == version)
+        return offer
+    }
+
+    private fun read(url: String): String {
+        val c = followRelease((URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 8_000
             readTimeout = 10_000
-            setRequestProperty("Accept", "*/*")
+            setRequestProperty("Accept", if (url == RELEASE_API) "application/vnd.github+json" else "*/*")
         })
         return try {
             check(c.responseCode == HttpURLConnection.HTTP_OK)
@@ -129,129 +144,39 @@ _FEED = r'''    private fun apkLocation(version: String): String {
 def _updates(text: str, repo: str) -> str:
     text = _between(text, "    private const val RELEASE_API", "    internal const val MAX_APK_BYTES",
                     _CONSTANTS.replace("@REPO@", repo))
-    # Invalidate pre-fork offers and always re-check the cached URL and digest.
-    # Changing the repository does not change the auto-download preference.
-    text = _between(text, "        val last = store.", "            putString(\"source\"",
-                    '''        if (sameSource && store.getString("offer_edition", null) == flavor) return
-        store.edit {
-            for (key in listOf("latest", "apk_url", "checked_at", "release_body", "mirror_url",
-                    "apk_sha", "apk_code", "auto_attempt_key", "auto_attempt_time")) remove(key)
-''')
-    text = _once(text, '        mirrorApkUrl = prefs.getString("mirror_url", null)', '')
-    text = _once(text, '                putString("mirror_url", latest.mirrorUrl)', '                remove("mirror_url")')
-    text = _once(text, '            mirrorApkUrl = latest.mirrorUrl', '')
-    text = _once(text, '    private var mirrorApkUrl: String? = null\n', '')
-    text = text.replace('mirrorApkUrl, expectedSha', 'null, expectedSha')
+    # Keep the upstream cache migration and preferences, but bind offers to this repo.
+    text = _once(text, '$WEBSITE/updates/HaloTV-$last-$flavor.apk',
+                 '$RELEASES_PAGE/download/v$last-halo/MiTV-$last-$flavor.apk')
     text = _once(text, 'expectedSha != null && newerRelease(it, expectedCode)',
-                 '''expectedSha != null &&
+                 '''expectedSha != null && expectedCode != null && mirrorApkUrl == null &&
             versionFormat.matches(it) && availableApkUrl == apkLocation(it) &&
             newerRelease(it, expectedCode)''')
-    text = _between(text, "                runCatching { readWebsiteRelease()", "                    .onFailure { Log.w(TAG, \"could not check",
-                    "                runCatching { parseRelease(readManifest()) }\n")
-    text = _between(text, "            val latest = fetched.", "            prefs.edit {\n                putString(\"latest\"",
-                    "            val latest = fetched\n")
-    text = _between(text, "        if (code != null) code >", "    internal data class Release(",
-                    "        code != null && code > BuildConfig.VERSION_CODE && !newer(current, version)\n\n")
     text = _between(text, "    private fun readWebsiteRelease()", "            c.inputStream.bufferedReader()", _FEED)
     text = _once(text, "testApk?.takeIf { it.isFile }", "testApk?.takeIf { BuildConfig.DEBUG && it.isFile }")
-    text = _between(text, "        if (release == null) return null\n        for (url",
-                    "                    ResumableDownload.fetch(",
-                    '''        if (release == null || !validOffer(release)) return null
-        val url = apkLocation(release.version)
-        return stageApk(file, release, write = { candidate ->
-''')
+    text = _once(text, "if (release == null) return null", "if (release == null || !validOffer(release)) return null")
     text = _once(text, "configure = { LegacyUpdateTls.configure(context, it) },", "follow = ::followRelease,")
-    text = _between(text, "                }) { candidate -> validDownload", "    /** All writers own",
-                    '''        }) { candidate -> validDownload(context, candidate, release) ?: error("Rejected release APK") }
-    }
-
-''')
     text = _once(text, "        val info = verify(context, file) ?: return null\n        if (info.packageName",
                  "        if (!BuildConfig.DEBUG && !validOffer(release)) return null\n"
                  "        val info = verify(context, file) ?: return null\n        if (info.packageName")
-    text = _between(text, "    /** The website first", "    internal suspend fun downloadFrom(",
-                    "    /** Only retrieve the APK that matches the validated offer. */\n")
-    text = _once(text, "Neither the website nor GitHub gave a complete APK.", "Release download or verification failed.")
-    if any(token in text for token in ("halo-tv.pages.dev", "Null9797/halo-tv", "api.github.com/",
-                                       "readLatestRelease(", "mirrorApkUrl", "independent.json", "recoverCatching")):
+    if any(token in text for token in ("halo-tv.pages.dev", "Null9797/halo-tv", "independent.json",
+                                       "browser_download_url", "$WEBSITE/")):
         raise ValueError("Unexpected fallback in the patched updater")
     return text
 
 
 def _resumable(text: str) -> str:
-    # Let the updater check redirects after setting Range / If-Range. The
-    # transport's validator, byte limits and cancellation paths stay unchanged.
+    # Validate GitHub redirects only after Range and If-Range have been set.
+    # Preserve the original transport, including its same-URL resume rule.
     text = _once(text, "        progress: suspend",
                  "        follow: (HttpURLConnection) -> HttpURLConnection = { it },\n        progress: suspend")
     text = _once(text, "val c = connect(url)", "var c = connect(url)")
-    # GitHub can issue a new signed CDN URL after a dropped connection.
-    # Never append across different URLs. Retry a full GET with the remaining budget.
-    text = _once(text, 'if (entityUrl != c.url.toExternalForm()) throw InvalidResponse("changed final URL")',
-                 '''if (entityUrl != c.url.toExternalForm()) {
-                            if (part.exists() && !part.delete()) throw InvalidResponse("cannot discard old partial")
-                            validator = null
-                            expectedTotal = null
-                            entityUrl = null
-                            throw IOException("retry from byte zero after URL change")
-                        }''')
     return _once(text, "                    val code = c.responseCode",
                  "                    c = follow(c)\n                    val code = c.responseCode")
-
-
-# Update-page text only. Keep existing placeholders, translated notes, permissions
-# and settings, including the user's choice about automatic APK downloads.
-_LANG = ("values", "values-zh", "values-ru", "values-uk", "values-kk")
-_MESSAGES = {
-    "cc_update_failed_older": (
-        "This APK needs a higher build number than the installed app.",
-        "安装包的内部版本号必须高于已安装版本。",
-        "Номер сборки APK должен быть выше номера установленной версии.",
-        "Номер збірки APK має бути вищим за номер установленої версії.",
-        "APK құрастыру нөмірі орнатылған қолданбанікінен жоғары болуы керек.",
-    ),
-    "cc_update_failed_signature": (
-        "Check the app ID, edition and signing certificate of the APK.",
-        "更新包与当前安装不匹配，请核对包名、版别和签名。",
-        "Проверьте идентификатор приложения, редакцию и подпись APK.",
-        "Перевірте ідентифікатор застосунку, редакцію та підпис APK.",
-        "Қолданба идентификаторын, нұсқасын және APK қолтаңбасын тексеріңіз.",
-    ),
-    "cc_update_failed_blocked": (
-        "The TV could not start installation. Check APK compatibility and installation permissions.",
-        "电视无法开始安装，请检查安装包兼容性和安装权限。",
-        "Не удалось начать установку. Проверьте совместимость APK и разрешения.",
-        "Не вдалося почати встановлення. Перевірте сумісність APK та дозволи.",
-        "Орнату басталмады. APK үйлесімділігі мен орнату рұқсатын тексеріңіз.",
-    ),
-    "halo_update_check_failed": (
-        "Cannot check GitHub Releases. Retry or send the new APK from your phone.",
-        "无法检查 GitHub 发布页。请稍后重试，或用手机推送新版安装包。",
-        "Не удалось проверить GitHub Releases. Повторите попытку или отправьте APK с телефона.",
-        "Не вдалося перевірити GitHub Releases. Спробуйте ще раз або надішліть APK із телефона.",
-        "GitHub Releases тексерілмеді. Қайталап көріңіз немесе APK файлын телефоннан жіберіңіз.",
-    ),
-}
-
-
-def _messages(text: str, lang: str) -> str:
-    for name, translations in _MESSAGES.items():
-        pattern = re.compile(rf'(<string name="{name}">)([^<]*)(</string>)')
-        matches = list(pattern.finditer(text))
-        if len(matches) != 1:
-            raise ValueError(f"Review changed update message {lang}/{name}")
-        m = matches[0]
-        replacement = translations[_LANG.index(lang)]
-        if re.findall(r"%[0-9$]*[ds]", replacement) != re.findall(r"%[0-9$]*[ds]", m[2]):
-            raise ValueError(f"Update message placeholders changed for {lang}/{name}")
-        text = text[:m.start(2)] + replacement + text[m.end(2):]
-    ET.fromstring(text)
-    return text
 
 
 def _update_tests(text: str, repo: str) -> str:
     # Keep Robolectric's same-source cache fixture aligned with the new schema.
     text = _once(text, '"halo-independent-v1"', f'"mitv-v1:{repo}"')
-    text = _once(text, 'putString("source", source)', 'putString("source", source)\n        putString("offer_edition", flavor)')
     return _once(text, '${Updates.WEBSITE}/updates/HaloTV-$version-$flavor.apk',
                  '${Updates.RELEASES_PAGE}/download/v$version-halo/MiTV-$version-$flavor.apk')
 
@@ -275,9 +200,6 @@ def patch_updates(root: Path, repo: str) -> None:
         update / "Updates.kt": _updates(contents["Updates.kt"], repo),
         update / "ResumableDownload.kt": _resumable(contents["ResumableDownload.kt"]),
     }
-    for lang in _LANG:
-        path = root / MAIN / "res" / lang / "strings.xml"
-        changes[path] = _messages(path.read_text(encoding="utf-8"), lang)
     fixture = root / "app/src/test/java/app/orchard/tv/update/UpdateOfferCacheTest.kt"
     if fixture.exists():
         changes[fixture] = _update_tests(fixture.read_text(encoding="utf-8"), repo)

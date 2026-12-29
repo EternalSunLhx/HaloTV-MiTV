@@ -6,9 +6,8 @@ from pathlib import Path
 import zipfile
 
 if __package__:
-    from . import branding, identity, patch_updates
+    from . import identity, patch_updates
 else:
-    import branding
     import identity
     import patch_updates
 
@@ -25,7 +24,7 @@ def save_source(root, bundle, repo, version, cert, code):
 [维护者及构建记录](https://github.com/{repo}) · [上游](https://github.com/Null9797/halo-tv/releases/tag/v{version}-halo)
 
 android 目录包含应用补丁后的完整源码和上游声明。automation 目录包含对应脚本和工作流。
-本版使用 Standard、包名 {identity.PACKAGE}、版本号 {code}，保留上游应用名称，调整了账号类型、守护匹配、图标和更新通道。
+本版使用 Standard、包名 {identity.PACKAGE}、版本号 {code}。保留上游名称、图标、界面和文案。仅调整包名及相关引用、更新地址和对应校验。
 签名证书 SHA-256 为 {cert.lower()}。仅分发公钥指纹。
 
 使用 JDK 17、Android SDK 36 和 Build Tools 36.0.0，在 android 目录执行
@@ -53,7 +52,6 @@ def prepare(root, repo, version, cert, bundle=None):
     identity.validate_repo(repo)
     code = identity.patch_identity(root, version, cert)
     patch_updates.patch_updates(root, repo)
-    branding.patch_branding(root)
     if bundle:
         save_source(root, bundle, repo, version, cert, code)
     return code

@@ -28,6 +28,11 @@ def built(v):
     return tv(v, 1, assets=[{"name": "update.json"}])
 
 
+def personal_draft(v):
+    return tv(v, 1, tag_name=f"personal-v{v}-halo", draft=True, published_at=None,
+              assets=[{"name": f"MiTV-{v}-standard.apk"}, {"name": "SHA256SUMS.txt"}])
+
+
 class DiscoveryTests(unittest.TestCase):
     def setUp(self):
         self.items = [tv("5.4", 4), tv("5.2", 2), tv("5.3", 3), tv("5.1", 1)]
@@ -49,6 +54,59 @@ class DiscoveryTests(unittest.TestCase):
     def test_incomplete_releases_are_retried(self):
         done = [built("5.2"), tv("5.3", 3), {**built("5.4"), "draft": True}]
         self.assertEqual(upstream.select_release(self.items, done), ("v5.3-halo", True))
+
+    def test_source_and_checksum_both_required_before_selection(self):
+        for index in (0, 1):
+            pending = tv("5.5", 5)
+            pending["assets"][index]["state"] = "starter"
+            for personal in (False, True):
+                with self.subTest(index=index, personal=personal):
+                    self.assertEqual(upstream.select_release(self.items + [pending], [], personal=personal),
+                                     ("v5.4-halo", True))
+                    with self.assertRaises(ValueError):
+                        upstream.select_release([pending], [], personal=personal)
+                    with self.assertRaises(ValueError):
+                        upstream.select_release(self.items + [pending], [], "v5.5-halo", personal=personal)
+
+    def test_personal_drafts_are_separate_from_public_history(self):
+        history = [personal_draft("5.3"), built("5.1")]
+        self.assertEqual(upstream.select_release(self.items, iter(history), personal=True), ("v5.4-halo", True))
+        self.assertEqual(upstream.select_release(self.items, iter(history)), ("v5.2-halo", True))
+        self.assertEqual(upstream.select_release(self.items, history, "v5.3-halo"), ("v5.3-halo", True))
+        self.assertEqual(upstream.select_release(self.items, history, "v5.3-halo", personal=True), ("v5.3-halo", False))
+        for built_release in (personal_draft("5.4"), built("5.4")):
+            self.assertEqual(upstream.select_release(self.items, [built_release], personal=True),
+                             ("v5.4-halo", False))
+        with self.assertRaises(ValueError):
+            upstream.select_release(self.items, history, "personal-v5.3-halo", personal=True)
+
+    def test_incomplete_personal_draft_blocks_recreation_only_for_selected_version(self):
+        for missing in (0, 1):
+            draft = personal_draft("5.3")
+            draft["assets"][missing]["state"] = "starter"
+            history = [personal_draft("5.2"), draft]
+            for tag in ("v5.3-halo", None):
+                with self.subTest(missing=missing, tag=tag), self.assertRaisesRegex(ValueError, "personal-v5.3-halo"):
+                    upstream.select_release(self.items, history, tag, personal=True)
+            self.assertEqual(upstream.select_release(self.items, history, "v5.4-halo", personal=True),
+                             ("v5.4-halo", True))
+            self.assertEqual(upstream.select_release(self.items, history, "v5.3-halo"), ("v5.3-halo", True))
+        bad = personal_draft("5.4")
+        bad["assets"][0]["name"] = "MiTV-5.3-standard.apk"
+        for draft in (bad, dict(bad, assets=[]), {"draft": True, "tag_name": "personal-v5.4-halo"}):
+            with self.assertRaisesRegex(ValueError, "Incomplete personal draft"):
+                upstream.select_release(self.items, [draft], personal=True)
+
+    def test_personal_cli_keeps_the_upstream_tag_and_output_keys(self):
+        pages = [json.dumps(x).encode() for x in ([personal_draft("5.4")], self.items)]
+        args = ["upstream.py", "discover", "--repo", "owner/repo", "--personal"]
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(upstream, "download", side_effect=pages):
+            out = Path(tmp) / "out"
+            with mock.patch.dict(os.environ, GITHUB_OUTPUT=str(out)), mock.patch("sys.argv", args), \
+                    contextlib.redirect_stdout(io.StringIO()) as stdout:
+                upstream.main()
+            self.assertEqual(stdout.getvalue(), "tag=v5.4-halo\nversion=5.4\nneeded=false\n")
+            self.assertEqual(out.read_text(), stdout.getvalue())
 
     def test_explicit_tag_must_be_real_and_stable(self):
         done = [built("5.4")]

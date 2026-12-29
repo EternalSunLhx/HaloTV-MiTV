@@ -80,7 +80,7 @@ def write_assets(folder, repo, version, code, cert, authorization):
 
 由 [{owner}](https://github.com/{owner}) 独立维护。[问题反馈](https://github.com/{repo}/issues)
 
-标准版 {version}（{code}），包名 {identity.PACKAGE}。保留上游应用名称，调整图标、守护与账号引用，使用本仓库的更新源和独立签名。
+标准版 {version}（{code}），包名 {identity.PACKAGE}。保留上游名称、图标、界面和文案，仅调整包名及其引用、更新地址和对应校验。使用独立签名。
 签名证书 SHA-256 为 {cert}。可下载 SHA256SUMS.txt 核对文件。
 免费、非商业分发。原作署名、许可和第三方声明见完整源码包。GitHub 自动生成的源码压缩包仅含构建工程。
 

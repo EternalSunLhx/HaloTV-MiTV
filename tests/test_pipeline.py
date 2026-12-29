@@ -22,7 +22,8 @@ class PolicyTest(unittest.TestCase):
     def mode(self, **changes):
         env = dict(GITHUB_REF="refs/heads/main", NEEDED="true", TAG="v5.4-halo",
                    APPROVED_TAGS="v5.4-halo", AUTHORIZATION_URL=LINK, APPROVED_UNTIL="2027-01-01",
-                   GITHUB_EVENT_NAME="schedule", ENABLE_PUBLISH="true", NAME_APPROVED="true", CERT=PIN)
+                   GITHUB_EVENT_NAME="schedule", ENABLE_PUBLISH="true", NAME_APPROVED="true",
+                   ICON_APPROVED="true", CERT=PIN)
         return policy.decide(env | changes, datetime.date(2027, 1, 1))
 
     def test_publish_requires_all_conditions(self):
@@ -53,9 +54,24 @@ class PolicyTest(unittest.TestCase):
 
     def test_publishing_with_upstream_name_requires_explicit_permission(self):
         for value in ("", "false"):
+            self.assertEqual(self.mode(ICON_APPROVED=value), "check")
             self.assertEqual(self.mode(NAME_APPROVED=value), "check")
             self.assertEqual(self.mode(GITHUB_EVENT_NAME="workflow_dispatch", REQUEST_PUBLISH="true",
                                        NAME_APPROVED=value), "check")
+
+    def test_personal_drafts_are_isolated(self):
+        base = dict(GITHUB_REPOSITORY_ID="1514801982", GITHUB_REPOSITORY="EternalSunLhx/HaloTV-MiTV",
+                    ENABLE_PUBLISH="", PERSONAL_ENABLED="true")
+        self.assertEqual(self.mode(**base), "personal")
+        self.assertEqual(self.mode(**base, NEEDED="false"), "personal")  # separate draft inventory
+        self.assertEqual(self.mode(**base, GITHUB_REF="refs/heads/other"), "check")
+        self.assertEqual(self.mode(**(base | dict(GITHUB_REPOSITORY_ID="100"))), "check")
+        self.assertEqual(self.mode(**base, GITHUB_EVENT_NAME="push"), "check")
+        self.assertEqual(self.mode(**(base | dict(ENABLE_PUBLISH="true"))), "publish")
+        manual = dict(base, GITHUB_EVENT_NAME="workflow_dispatch", REQUEST_PERSONAL="true")
+        self.assertEqual(self.mode(**manual), "personal")
+        with self.assertRaises(ValueError):
+            self.mode(**manual, REQUEST_PUBLISH="true")
 
 
 class IdentityTest(unittest.TestCase):
@@ -138,18 +154,36 @@ class RealSourceTest(unittest.TestCase):
             bundle = Path(tmp) / "test.zip"
             code = prepare.prepare(target, REPO, version, PIN, bundle)
             self.assertGreater(code, 0)
-            self.assertFalse(list((target / "app/src/standardRelease/res").glob("values*")))
-            for name in ("halo_brand.xml", "guard_identity.xml"):
-                resources = list((SOURCE / "app/src/independent/res").glob("values*/" + name))
-                self.assertTrue(resources)
-                for original in resources:
-                    self.assertEqual(original.read_bytes(), (target / original.relative_to(SOURCE)).read_bytes())
-            sync = identity.JAVA / "guard/RevivalSync.kt"
-            self.assertEqual((SOURCE / sync).read_bytes(), (target / sync).read_bytes())
+            def files(root):
+                return {p.relative_to(root) for p in (root / "app/src").rglob("*") if p.is_file()}
+
+            # No resource overlays or extra files. All app resources, translated
+            # strings and UI code must exactly match the release source bytes.
+            original = files(SOURCE)
+            self.assertEqual(files(target), original)
+            package_refs = {
+                Path("app/src/main/res/values/halo_identity.xml"),
+                Path("app/src/independent/res/values/halo_identity.xml"),
+                identity.JAVA / "system/LocalGuardRegistration.kt",
+                identity.JAVA / "system/LocalPermissionLink.kt",
+            }
+            updates = {
+                identity.JAVA / "update/Updates.kt",
+                identity.JAVA / "update/ResumableDownload.kt",
+                Path("app/src/test/java/app/orchard/tv/update/UpdateOfferCacheTest.kt"),
+            }
+            changed = {p for p in original if (SOURCE / p).read_bytes() != (target / p).read_bytes()}
+            self.assertEqual(changed, package_refs | updates)
+            for path in package_refs:
+                expected = (SOURCE / path).read_bytes().replace(
+                    b'"app.halotv.launcher"', b'"com.ts.launcher"').replace(
+                    b'>app.halotv.launcher<', b'>com.ts.launcher<')
+                self.assertEqual((target / path).read_bytes(), expected)
             with zipfile.ZipFile(bundle) as z:
                 base = f"MiTV-{version}/android"
                 self.assertIn(PIN, z.read(f"{base}/app/build.gradle.kts").decode())
                 self.assertIn(REPO, z.read(f"{base}/{identity.JAVA.as_posix()}/update/Updates.kt").decode())
+                self.assertNotIn(f"MiTV-{version}/automation/scripts/branding.py", z.namelist())
                 for path in ("LICENSE-HaloTV.md", "NOTICE.md"):
                     self.assertEqual(z.read(f"{base}/{path}"), (SOURCE / path).read_bytes())
             for flavor in ("independent", "main"):

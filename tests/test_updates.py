@@ -6,7 +6,6 @@ import re
 import shutil
 import tempfile
 import unittest
-from xml.etree import ElementTree as ET
 
 from scripts import patch_updates as updates
 
@@ -33,26 +32,6 @@ class PatchContract(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "updater has changed"):
                 updates.patch_updates(root, REPO)
             self.assertEqual(unknown.read_bytes(), b"new upstream code")
-
-    def test_message_replacements_are_local_and_keep_placeholders(self):
-        for lang in updates._LANG:
-            with self.subTest(lang=lang):
-                sentinel = '<string name="other">Halo TV</string>'
-                keys = list(updates._MESSAGES)
-                original = "<resources>" + sentinel
-                original += "".join(f'<string name="{key}">old</string>' for key in keys)
-                prompt = '<string name="halo_update_phone_confirm">Halo TV %1$s %2$s</string>'
-                original += prompt
-                original += "</resources>"
-                out = updates._messages(original, lang)
-                self.assertIn(sentinel, out)
-                self.assertIn("GitHub", out)
-                self.assertIn(prompt, out)
-                ET.fromstring(out)
-                with self.assertRaises(ValueError):
-                    updates._messages(original.replace(">old<", ">%2$s<"), lang)
-                with self.assertRaises(ValueError):
-                    updates._messages(original.replace(keys[0], "unknown"), lang)
 
     def test_metadata_contract_matches_tag_and_filename(self):
         feed = updates._FEED
@@ -99,58 +78,71 @@ class SourceIntegration(unittest.TestCase):
         self.root = Path(tmp.name)
         self.updater = self.root / updates.UPDATE
         shutil.copytree(SOURCE / updates.UPDATE, self.updater)
-        self.ui = self.root / updates.MAIN
-        files = [updates.MAIN / "assets/web/halo.js",
-                 Path("app/src/test/java/app/orchard/tv/update/UpdateOfferCacheTest.kt")]
-        for lang in updates._LANG:
-            files.extend(updates.MAIN / "res" / lang / filename
-                         for filename in ("strings.xml", "halo_update_media.xml"))
-        for relative in files:
-            dest = self.root / relative
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(SOURCE / relative, dest)
+        self.fixture = Path("app/src/test/java/app/orchard/tv/update/UpdateOfferCacheTest.kt")
+        (self.root / self.fixture).parent.mkdir(parents=True)
+        shutil.copyfile(SOURCE / self.fixture, self.root / self.fixture)
 
     def test_rewrite_and_detect_repeat(self):
         updates.patch_updates(self.root, REPO)
         result = (self.updater / "Updates.kt").read_text(encoding="utf-8")
-        self.assertEqual(re.findall(r'https?://[^"]+', result), [f"https://github.com/{REPO}/releases"])
+        self.assertEqual(re.findall(r'https?://[^"]+', result),
+                         [f"https://api.github.com/repos/{REPO}/releases/latest",
+                          f"https://github.com/{REPO}/releases"])
         self.assertIn('MANIFEST_URL = "$RELEASES_PAGE/latest/download/update.json"', result)
         self.assertIn(f'SOURCE_ID = "mitv-v1:{REPO}"', result)
-        self.assertIn("parseRelease(readManifest())", result)
+        self.assertIn("parseRelease(read(MANIFEST_URL))", result)
+        self.assertIn("readWebsiteRelease() }.recoverCatching { readLatestRelease() }", result)
+        self.assertIn('tag == "v$version-halo"', result)
+        self.assertIn('parseRelease(read("$RELEASES_PAGE/download/$tag/update.json"))', result)
+        self.assertIn("require(offer.version == version)", result)
+        self.assertIn("mirrorApkUrl == null", result)
         self.assertIn("availableApkUrl == apkLocation(it)", result)
         self.assertIn("release == null || !validOffer(release)", result)
-        self.assertIn("code != null && code > BuildConfig.VERSION_CODE", result)
+        self.assertIn("code > BuildConfig.VERSION_CODE", result)
         self.assertIn("follow = ::followRelease", result)
         self.assertIn("BuildConfig.DEBUG && it.isFile", result)
         self.assertIn("sha256(file) != it", result)
         self.assertIn("versionCode(info) != it", result)
         self.assertIn("ReleaseIdentity.error(app, ready)", result)
-        for disallowed in ("Null9797/", "independent.json", "halo-tv.pages.dev", "readWebsiteRelease",
-                           "readLatestRelease", "mirrorApkUrl", "browser_download_url", "recoverCatching"):
+        for disallowed in ("Null9797/", "independent.json", "halo-tv.pages.dev", "browser_download_url"):
             self.assertNotIn(disallowed, result)
-        for unchanged in ("ReleaseIdentity.kt", "ApkSigners.kt", "PhoneUpdate.kt", "LegacyUpdateTls.java"):
-            self.assertEqual((SOURCE / updates.UPDATE / unchanged).read_bytes(),
-                             (self.updater / unchanged).read_bytes())
-        downloader = (self.updater / "ResumableDownload.kt").read_text(encoding="utf-8")
-        self.assertLess(downloader.index("c = follow(c)"), downloader.index("c.responseCode"))
-        self.assertIn("entityUrl != c.url.toExternalForm()", downloader)
-        self.assertIn("retry from byte zero after URL change", downloader)
-        self.assertIn("done > maxBytes", downloader)
-        for path in ["assets/web/halo.js", *(f"res/{lang}/halo_update_media.xml" for lang in updates._LANG)]:
-            self.assertEqual((self.ui / path).read_bytes(), (SOURCE / updates.MAIN / path).read_bytes())
-        upstream = (SOURCE / updates.UPDATE / "Updates.kt").read_text("utf-8")
-        for marker in ("val buildLabel:", "ClipData.newRawUri"):
-            self.assertIn(next(line for line in upstream.splitlines() if marker in line), result)
+
+        # Restore only the three lines introducing redirect validation. Retry,
+        # byte-range, timeout and progress handling must be byte-for-byte upstream.
+        downloader = (self.updater / "ResumableDownload.kt").read_bytes()
+        self.assertLess(downloader.index(b"c = follow(c)"), downloader.index(b"c.responseCode"))
+        downloader = downloader.replace(b"var c = connect(url)", b"val c = connect(url)")
+        downloader = downloader.replace(b"                    c = follow(c)\n", b"")
+        downloader = downloader.replace(
+            b"        follow: (HttpURLConnection) -> HttpURLConnection = { it },\n", b"")
+        self.assertEqual(downloader, (SOURCE / updates.UPDATE / "ResumableDownload.kt").read_bytes())
+
+        original = (SOURCE / updates.UPDATE / "Updates.kt").read_text("utf-8")
+        # All behavior after parsing the release (including the installer and
+        # download loop) must be unchanged except for these URL validation hooks.
+        marker = "            c.inputStream.bufferedReader()"
+        tail = result[result.index(marker):]
+        tail = tail.replace("BuildConfig.DEBUG && it.isFile", "it.isFile")
+        tail = tail.replace("release == null || !validOffer(release)", "release == null")
+        tail = tail.replace("follow = ::followRelease,", "configure = { LegacyUpdateTls.configure(context, it) },")
+        tail = tail.replace("        if (!BuildConfig.DEBUG && !validOffer(release)) return null\n", "")
+        self.assertEqual(tail, original[original.index(marker):])
+        for start, end in (("    internal const val MAX_APK_BYTES", "        available = prefs.getString"),
+                           ("    fun checkIfStale(", "    private fun readWebsiteRelease()")):
+            head_end = "    private fun apkLocation(" if end.endswith("readWebsiteRelease()") else end
+            self.assertEqual(result[result.index(start):result.index(head_end)],
+                             original[original.index(start):original.index(end)])
         with self.assertRaises(ValueError):
             updates.patch_updates(self.root, REPO)
 
-    def test_unknown_translation_stops_all_edits(self):
-        last = self.ui / "res/values-kk/strings.xml"
-        last.write_bytes(b"<resources/>")
-        with self.assertRaisesRegex(ValueError, "Review changed update message"):
-            updates.patch_updates(self.root, REPO)
-        for original in (SOURCE / updates.UPDATE).iterdir():
-            self.assertEqual(original.read_bytes(), (self.updater / original.name).read_bytes())
+    def test_cache_fixture_only_changes_update_source(self):
+        updates.patch_updates(self.root, REPO)
+        fixture = (self.root / self.fixture).read_text("utf-8")
+        self.assertIn(f'"mitv-v1:{REPO}"', fixture)
+        fixture = fixture.replace(f'"mitv-v1:{REPO}"', '"halo-independent-v1"')
+        fixture = fixture.replace('${Updates.RELEASES_PAGE}/download/v$version-halo/MiTV-$version-$flavor.apk',
+                                  '${Updates.WEBSITE}/updates/HaloTV-$version-$flavor.apk')
+        self.assertEqual(fixture, (SOURCE / self.fixture).read_text("utf-8"))
 
 
 if __name__ == "__main__":

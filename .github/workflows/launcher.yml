@@ -14,6 +14,10 @@ on:
         description: "Optional TV tag, e.g. v5.4-halo"
         type: string
         required: false
+      personal:
+        description: "Sign with the long-term key and keep a private release draft"
+        type: boolean
+        default: false
       publish:
         description: "Publish if covered by recorded permission and enabled"
         type: boolean
@@ -35,6 +39,9 @@ env:
   APPROVED_TAGS: ${{ vars.MITV_APPROVED_TAGS }}
   APPROVED_UNTIL: ${{ vars.MITV_APPROVED_UNTIL }}
   NAME_APPROVED: ${{ vars.MITV_NAME_APPROVED }}
+  ICON_APPROVED: ${{ vars.MITV_ICON_APPROVED }}
+  PERSONAL_ENABLED: ${{ vars.MITV_PERSONAL_BUILDS }}
+  REQUEST_PERSONAL: ${{ inputs.personal }}
   ENABLE_PUBLISH: ${{ vars.MITV_PUBLISH }}
   REQUEST_PUBLISH: ${{ inputs.publish }}
 
@@ -68,14 +75,46 @@ jobs:
           NEEDED: ${{ steps.upstream.outputs.needed }}
         run: python3 scripts/policy.py
 
-  build:
+  plan:
     needs: inspect
-    if: needs.inspect.outputs.mode == 'build' || needs.inspect.outputs.mode == 'publish'
+    if: needs.inspect.outputs.mode != 'check' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # GitHub only lists unpublished drafts for callers with push access.
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.select.outputs.tag }}
+      version: ${{ steps.select.outputs.version }}
+      needed: ${{ steps.select.outputs.needed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: select
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MODE: ${{ needs.inspect.outputs.mode }}
+          TAG: ${{ needs.inspect.outputs.tag }}
+          VERSION: ${{ needs.inspect.outputs.version }}
+          REQUESTED: ${{ inputs.upstream_tag }}
+        run: |
+          if [[ "$MODE" == personal ]]; then
+            args=(--personal)
+            if [[ -n "$REQUESTED" ]]; then args+=(--tag "$REQUESTED"); fi
+            python3 scripts/upstream.py discover --repo "$GITHUB_REPOSITORY" "${args[@]}"
+          else
+            printf 'tag=%s\nversion=%s\nneeded=true\n' "$TAG" "$VERSION" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: [inspect, plan]
+    if: needs.plan.outputs.needed == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     env:
-      TAG: ${{ needs.inspect.outputs.tag }}
-      VERSION: ${{ needs.inspect.outputs.version }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      VERSION: ${{ needs.plan.outputs.version }}
     outputs:
       tree: ${{ steps.prepare.outputs.tree }}
       artifact: ${{ steps.upload.outputs.artifact-id }}
@@ -95,7 +134,7 @@ jobs:
           echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
       - id: prepare
-        name: Apply identity, updater and resource changes
+        name: Apply only package identity and update source
         env:
           MODE: ${{ needs.inspect.outputs.mode }}
         run: |
@@ -146,28 +185,33 @@ jobs:
             --code "$CODE" --cert "$TEST_CERT" --rehearse
           (cd "$tmp/dist" && sha256sum --check SHA256SUMS.txt)
           echo "Standard $VERSION ($CODE) · com.ts.launcher · temporary signer verified · no files published" >> "$GITHUB_STEP_SUMMARY"
-      - name: Transfer only the unsigned APK for an approved publication
+      - name: Encrypt the unsigned APK for the separate signing runner
+        if: needs.inspect.outputs.mode != 'build'
+        run: |
+          openssl cms -encrypt -binary -outform DER -aes-256-gcm -in "$RUNNER_TEMP/standard.apk" \
+            -out "$RUNNER_TEMP/transfer.p7m" -recip transport.pem -keyopt rsa_padding_mode:oaep
+      - name: Transfer ciphertext only
         id: upload
-        if: needs.inspect.outputs.mode == 'publish'
+        if: needs.inspect.outputs.mode != 'build'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: unsigned-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/standard.apk
+          name: sealed-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/transfer.p7m
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
 
-  publish:
-    needs: [inspect, build]
-    if: needs.inspect.outputs.mode == 'publish' && github.ref == 'refs/heads/main' && vars.MITV_PUBLISH == 'true'
+  sign:
+    needs: [inspect, plan, build]
+    if: github.ref == 'refs/heads/main' && (needs.inspect.outputs.mode == 'personal' || needs.inspect.outputs.mode == 'publish')
     runs-on: ubuntu-24.04
     environment: mitv-release
     timeout-minutes: 20
     permissions:
       contents: write
     env:
-      TAG: ${{ needs.inspect.outputs.tag }}
-      VERSION: ${{ needs.inspect.outputs.version }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      VERSION: ${{ needs.plan.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -179,13 +223,27 @@ jobs:
       - name: Verify authorization and download ID
         env:
           MODE: ${{ steps.policy.outputs.mode }}
+          PLANNED: ${{ needs.inspect.outputs.mode }}
           ARTIFACT: ${{ needs.build.outputs.artifact }}
-        run: '[[ "$MODE" == publish && "$ARTIFACT" =~ ^[0-9]+$ ]]'
+        run: '[[ "$MODE" == "$PLANNED" && "$MODE" =~ ^(publish|personal)$ && "$ARTIFACT" =~ ^[0-9]+$ ]]'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.build.outputs.artifact }}
           merge-multiple: true
           path: ${{ runner.temp }}/input
+      - name: Decrypt only the selected build
+        env:
+          TRANSFER_KEY: ${{ secrets.MITV_TRANSFER_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          key=$(mktemp "$RUNNER_TEMP/transfer.XXXXXXXX")
+          trap 'rm -f -- "$key"' EXIT
+          printf '%s' "$TRANSFER_KEY" | base64 --decode > "$key"
+          unset TRANSFER_KEY
+          openssl cms -decrypt -binary -inform DER -in "$RUNNER_TEMP/input/transfer.p7m" \
+            -recip transport.pem -inkey "$key" -out "$RUNNER_TEMP/input/standard.apk"
       - name: Regenerate the exact corresponding source without running upstream Gradle
         id: prepare
         env:
@@ -221,16 +279,41 @@ jobs:
             --ks-pass env:STORE_PASS --key-pass env:KEY_PASS --v1-signing-enabled true \
             --v2-signing-enabled true --v4-signing-enabled false \
             --out "dist/MiTV-$VERSION-standard.apk" "$RUNNER_TEMP/input/standard.apk"
-      - name: Verify signer, prevent rollback and generate update.json
+      - name: Verify the signed APK and update endpoint
         env:
           GITHUB_TOKEN: ${{ github.token }}
           CODE: ${{ steps.prepare.outputs.code }}
         run: |
           python3 scripts/verify_apk.py "dist/MiTV-$VERSION-standard.apk" --cert "$CERT" --code "$CODE" --version "$VERSION" --repo "$GITHUB_REPOSITORY"
+          sha256sum "dist/MiTV-$VERSION-standard.apk"
+      - name: Save the owner-only draft without publishing a tag
+        if: steps.policy.outputs.mode == 'personal'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CODE: ${{ steps.prepare.outputs.code }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          file="MiTV-$VERSION-standard.apk"
+          (cd dist && sha256sum "$file" > SHA256SUMS.txt)
+          gh release create "personal-$TAG" --draft --target "$GITHUB_SHA" \
+            --title "HaloTV $VERSION · 小米电视自用版 ($CODE)" \
+            --notes "仅供本人在小米电视上试用。第三方修改版，非 HaloTV 官方发行。保留原图标和名称。请勿公开此草稿。" \
+            "dist/$file" dist/SHA256SUMS.txt
+          gh release view "personal-$TAG" --json isDraft,assets \
+            | jq -e --arg file "$file" '.isDraft and ([.assets[] | select(.state == "uploaded") | .name] | sort == ([$file,"SHA256SUMS.txt"] | sort))'
+          echo "Personal draft ready for $TAG. Nothing published." >> "$GITHUB_STEP_SUMMARY"
+      - name: Prepare authorized public assets and prevent rollback
+        if: steps.policy.outputs.mode == 'publish' && vars.MITV_PUBLISH == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CODE: ${{ steps.prepare.outputs.code }}
+        run: |
           python3 scripts/release.py --folder dist --repo "$GITHUB_REPOSITORY" --code "$CODE" \
             --version "$VERSION" --cert "$CERT" --authorization "$AUTHORIZATION_URL"
           (cd dist && sha256sum --check SHA256SUMS.txt)
       - name: Publish only after all four attachments are present
+        if: steps.policy.outputs.mode == 'publish' && vars.MITV_PUBLISH == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
