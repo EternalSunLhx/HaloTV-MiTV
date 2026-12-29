@@ -13,10 +13,13 @@ else:
     from verify_apk import ACTIVITY, PACKAGE
 
 
-AVD = "mitv-pie-check"
+TV = os.environ.get("SMOKE_PROFILE", "tv") == "tv"
+AVD = "mitv-pie-check" if TV else "android-pie-control"
+PROFILE = "Android TV 9" if TV else "Android 9 (control)"
 PORT = "5580"
 HOME = f"{PACKAGE}/{ACTIVITY}"
-IMAGE = "system-images;android-28;android-tv;x86"
+TV_IMAGE = "system-images;android-28;android-tv;x86"
+IMAGE = TV_IMAGE if TV else "system-images;android-28;google_apis;x86_64"
 # Android SDK Preview License, June 2014. The project owner's consent is
 # limited to this exact text, this TV image and this repository, not forks.
 PREVIEW_LICENSE = "340b45ef25a625e98eb9efee13ecbc45fcb39447d0b82f1833b6bceb2120713f"
@@ -59,10 +62,28 @@ def set_home(component):
     if not re.fullmatch(r"[A-Za-z0-9_.]+/[A-Za-z0-9_.]+", component):
         raise ValueError("Unexpected component: " + component)
     result = shell("cmd", "package", "set-home-activity", "--user", "0", component)
-    resolved = resolve()
+    for _ in range(6):
+        time.sleep(0.6)
+        resolved = resolve()
+        if resolved == component:
+            break
     print(f"HOME selection: {result}, resolved to {resolved}", flush=True)
-    if resolved != component:
-        raise RuntimeError("Android did not select the requested HOME")
+    if "Success" not in result:
+        raise RuntimeError("Android rejected the HOME selection")
+    return resolved
+
+
+def launch_candidate():
+    # A package-scoped intent tests the filter, not the system default.
+    shell("am", "start", "-W", "-a", "android.intent.action.MAIN", "-c",
+          "android.intent.category.HOME", "-p", PACKAGE)
+    await_home(HOME)
+
+
+def summary(message):
+    print(message, flush=True)
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
+        print(f"\n**{PROFILE}** · {message}", file=out)
 
 
 def foreground():
@@ -94,41 +115,64 @@ def exercise(apk, emulator):
     api = shell("getprop", "ro.build.version.sdk")
     tv = "android.software.leanback" in shell("pm", "list", "features")
     print(f"Emulator: {name}, qemu={emulator_flag}, API={api}, TV={tv}", flush=True)
-    if (name, emulator_flag, api, tv) != (AVD, "1", "28", True):
-        raise RuntimeError("Only the CI Android TV 9 emulator is eligible")
+    if (name, emulator_flag, api, tv) != (AVD, "1", "28", TV):
+        raise RuntimeError("Unexpected emulator or Android version")
     shell("input", "keyevent", "KEYCODE_WAKEUP")
     shell("wm", "dismiss-keyguard")
     shell("input", "keyevent", "KEYCODE_HOME")
     time.sleep(5)
     stock = resolve()
-    print(f"Android TV 9 original HOME: {stock}", flush=True)
+    print(f"{PROFILE} original HOME: {stock}", flush=True)
     if stock.startswith(("android/", PACKAGE + "/")) or "/" not in stock:
         raise RuntimeError("Expected a preinstalled launcher")
     if apk is None:
-        print("Android TV 9 preflight passed", flush=True)
+        print(f"{PROFILE} preflight passed", flush=True)
         return
     result = adb("install", "-r", str(apk), check=False)
     if "Success" not in result:
         raise RuntimeError("APK installation failed: " + result[-450:])
-    set_home(HOME)
+    candidates = shell("cmd", "package", "query-activities", "--brief", "-a",
+                       "android.intent.action.MAIN", "-c", "android.intent.category.HOME")
+    print("Available HOME activities:\n" + candidates, flush=True)
+    if HOME not in candidates:
+        raise RuntimeError("Installed launcher is missing from HOME candidates")
+    launch_candidate()
+    selected = set_home(HOME)
+    if selected != HOME and (not TV or selected != stock):
+        raise RuntimeError(f"{PROFILE}: system HOME remained {selected}")
+    shell("am", "start", "-W", "-a", "android.settings.SETTINGS")
     shell("input", "keyevent", "KEYCODE_HOME")
-    await_home(HOME)
+    if selected == stock:
+        await_home(stock.split("/")[0] + "/")
+        print(f"::warning::TV firmware kept {stock}. Testing the HOME filter separately.")
+        launch_candidate()
+    else:
+        await_home(HOME)
     old_pid = shell("pidof", PACKAGE)
     print(f"Initial HOME launched, PID {old_pid}", flush=True)
     shell("am", "start", "-W", "-a", "android.settings.SETTINGS")
     shell("am", "force-stop", PACKAGE)
     if adb("shell", "pidof", PACKAGE, check=False):
         raise RuntimeError("Launcher did not stop")
-    shell("input", "keyevent", "KEYCODE_HOME")
-    await_home(HOME)
+    if selected == stock:
+        launch_candidate()
+    else:
+        shell("input", "keyevent", "KEYCODE_HOME")
+        await_home(HOME)
     new_pid = shell("pidof", PACKAGE)
-    if not new_pid or old_pid == new_pid or resolve() != HOME:
+    if not new_pid or old_pid == new_pid or resolve() != selected:
         raise RuntimeError("HOME did not start a new launcher process")
-    print(f"HOME after process stop: {HOME}, PID {new_pid}", flush=True)
-    set_home(stock)
+    print(f"Restarted process: {HOME}, PID {new_pid}", flush=True)
+    if set_home(stock) != stock:
+        raise RuntimeError("Could not restore the original launcher")
     shell("input", "keyevent", "KEYCODE_HOME")
     await_home(stock.split("/")[0] + "/")
-    print("Original launcher restored without disabling it", flush=True)
+    if selected == HOME:
+        summary(f"Default HOME and Home key after force-stop verified. Restored {stock}.")
+    else:
+        summary(f"Default HOME remained {stock}. Only package-scoped HOME launch and restart passed.")
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+            print("needs_control=true", file=out)
 
 
 def prepare(sdk):
@@ -147,7 +191,7 @@ def prepare(sdk):
                        check=True, stdin=subprocess.DEVNULL)
     install = [tools / "sdkmanager", image]
     run = subprocess.run(install, capture_output=True, text=True, stdin=subprocess.DEVNULL)
-    if approved_prompt(run.stdout, os.environ):
+    if image == TV_IMAGE and approved_prompt(run.stdout, os.environ):
         print("Accepting only the approved June 2014 Android SDK Preview License for the TV image")
         run = subprocess.run(install, capture_output=True, text=True, input="y\n")
     if run.returncode or not sdk.joinpath(*image.split(";")).is_dir():
@@ -157,7 +201,8 @@ def prepare(sdk):
     profile = avd_home / f"{AVD}.avd"
     manager = tools / "avdmanager"
     profiles = subprocess.check_output([manager, "list", "device", "-c"], text=True).splitlines()
-    device = next((name for name in ("tv_720p", "tv_1080p", "tv_4k") if name in profiles), None)
+    options = ("tv_720p", "tv_1080p", "tv_4k") if TV else ("pixel_2", "pixel")
+    device = next((name for name in options if name in profiles), None)
     command = [manager, "create", "avd", "-n", AVD, "-k", image, "-p", profile]
     if device:
         command.extend(["--device", device])
@@ -181,7 +226,7 @@ def main():
         raise SystemExit("CI-only test")
     root = Path(os.environ["RUNNER_TEMP"])
     sdk = Path(os.environ["ANDROID_HOME"])
-    config = root / "android-emulator"
+    config = root / AVD
     (config / "avd").mkdir(parents=True, exist_ok=True)
     os.environ.update(ANDROID_USER_HOME=str(config), ANDROID_EMULATOR_HOME=str(config),
                       ANDROID_AVD_HOME=str(config / "avd"))
@@ -192,6 +237,8 @@ def main():
         apk = Path(sys.argv[1]).resolve(strict=True)
         if not apk.is_relative_to((root / "rehearsal/dist").resolve()):
             raise SystemExit("Only a disposable CI test build can be installed")
+        if not TV:
+            prepare(sdk)
     subprocess.run([adb_binary(), "start-server"], check=True)
     with (root / "emulator.log").open("w") as log:
         emulator = subprocess.Popen([sdk / "emulator/emulator", "-avd", AVD, "-port", PORT,
