@@ -44,8 +44,8 @@ class PolicyTest(unittest.TestCase):
         manual = {"GITHUB_EVENT_NAME": "workflow_dispatch"}
         self.assertEqual(self.mode(**manual, APPROVED_TAGS=""), "build")
         self.assertEqual(self.mode(**manual), "build")
-        self.assertEqual(self.mode(GITHUB_EVENT_NAME="push", REQUEST_PUBLISH="true"), "build")
-        self.assertEqual(self.mode(GITHUB_EVENT_NAME="push", CERT="", AUTHORIZATION_URL=""), "build")
+        self.assertEqual(self.mode(GITHUB_EVENT_NAME="push", REQUEST_PUBLISH="true"), "check")
+        self.assertEqual(self.mode(GITHUB_EVENT_NAME="push", CERT="", AUTHORIZATION_URL=""), "check")
         self.assertEqual(self.mode(**manual, GITHUB_REF="refs/heads/other"), "check")
         self.assertEqual(self.mode(**manual, REQUEST_PUBLISH="true", ENABLE_PUBLISH=""), "check")
         self.assertEqual(self.mode(**manual, REQUEST_PUBLISH="true", AUTHORIZATION_URL=""), "check")

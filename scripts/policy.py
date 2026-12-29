@@ -16,7 +16,7 @@ def decide(env, today):
     if env.get("GITHUB_REF") != "refs/heads/main":
         return "check"
     event = env.get("GITHUB_EVENT_NAME")
-    if event == "push" or (event == "workflow_dispatch" and env.get("REQUEST_PUBLISH") != "true"):
+    if event == "workflow_dispatch" and env.get("REQUEST_PUBLISH") != "true":
         return "build"
     if env.get("NEEDED") != "true":
         return "check"
