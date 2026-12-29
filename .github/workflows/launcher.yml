@@ -91,9 +91,7 @@ jobs:
         if: needs.inspect.outputs.mode == 'build'
         timeout-minutes: 8
         run: |
-          if [[ ! -w /dev/kvm ]]; then
-            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
-          fi
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           python3 -u scripts/smoke_android.py --prepare
       - name: Install Android tools
         run: |
@@ -156,6 +154,9 @@ jobs:
         if: needs.inspect.outputs.mode == 'build'
         timeout-minutes: 12
         run: |
+          # The runner may recreate /dev/kvm after the preflight emulator shuts down.
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          "$ANDROID_HOME/emulator/emulator" -accel-check
           python3 -u scripts/smoke_android.py "$RUNNER_TEMP/rehearsal/dist/MiTV-$VERSION-standard.apk"
           echo "Android TV 9 emulator · HOME after force-stop verified · stock launcher restored" >> "$GITHUB_STEP_SUMMARY"
       - name: Transfer only the unsigned APK for an approved publication
