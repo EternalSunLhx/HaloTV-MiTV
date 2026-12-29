@@ -59,6 +59,7 @@ class PatchContract(unittest.TestCase):
         self.assertIn('getJSONObject("packages").getJSONObject("standard")', feed)
         self.assertIn('require(root.get("schema") == 1)', feed)
         self.assertIn('asset.get("github") == address', feed)
+        self.assertIn('asset.get("certSha256") == BuildConfig.HALO_CERT', feed)
         self.assertIn('asset.get("packageId") as String', feed)
         self.assertIn('asset.get("versionCode")', feed)
         self.assertIn("require(build is Int || build is Long)", feed)
@@ -133,6 +134,7 @@ class SourceIntegration(unittest.TestCase):
         downloader = (self.updater / "ResumableDownload.kt").read_text(encoding="utf-8")
         self.assertLess(downloader.index("c = follow(c)"), downloader.index("c.responseCode"))
         self.assertIn("entityUrl != c.url.toExternalForm()", downloader)
+        self.assertIn("retry from byte zero after URL change", downloader)
         self.assertIn("done > maxBytes", downloader)
         for path in ["assets/web/halo.js", *(f"res/{lang}/halo_update_media.xml" for lang in updates._LANG)]:
             self.assertEqual((self.ui / path).read_bytes(), (SOURCE / updates.MAIN / path).read_bytes())

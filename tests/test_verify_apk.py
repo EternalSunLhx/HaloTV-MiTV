@@ -45,6 +45,19 @@ Signer #1 public key SHA-256 digest: {"0" * 64}
 
 
 class ApkTests(unittest.TestCase):
+    def test_check_compiled_endpoint_and_cert_across_dex_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "synthetic.apk"
+            with zipfile.ZipFile(path, "w") as apk:
+                apk.writestr("classes.dex", b"https://github.com/test/tv/releases/latest/download/update.json")
+                apk.writestr("classes2.dex", CERT.encode())
+                apk.writestr("assets/misc", b"https://github.com/test/other/releases/latest/download/update.json")
+            verify.check_compiled_updater(path, "test/tv", CERT)
+            with self.assertRaisesRegex(ValueError, "endpoint"):
+                verify.check_compiled_updater(path, "test/other", CERT)
+            with self.assertRaisesRegex(ValueError, "pin"):
+                verify.check_compiled_updater(path, "test/tv", "f" * 64)
+
     def test_identity_and_android_9(self):
         verify.check_badging(BADGING, 443, "5.4")
         verify.check_badging(BADGING.replace("minSdkVersion", "sdkVersion"), 443, "5.4")

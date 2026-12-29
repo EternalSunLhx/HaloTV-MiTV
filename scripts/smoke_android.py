@@ -1,0 +1,143 @@
+"""Verify HOME on a single disposable Android TV 9 AVD in GitHub Actions."""
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+
+if __package__:
+    from .verify_apk import ACTIVITY, PACKAGE
+else:
+    from verify_apk import ACTIVITY, PACKAGE
+
+
+AVD = "mitv-pie-check"
+PORT = "5580"
+HOME = f"{PACKAGE}/{ACTIVITY}"
+
+
+def adb(*args, check=True):
+    result = subprocess.run(["adb", "-s", "emulator-" + PORT, *args],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            timeout=70, text=True, check=check)
+    return result.stdout.strip()
+
+
+def shell(*args):
+    return adb("shell", *args)
+
+
+def resolve():
+    return shell("cmd", "package", "resolve-activity", "--brief", "-a",
+                 "android.intent.action.MAIN", "-c", "android.intent.category.HOME").splitlines()[-1]
+
+
+def set_home(component):
+    if not re.fullmatch(r"[A-Za-z0-9_.]+/[A-Za-z0-9_.]+", component):
+        raise ValueError("Unexpected component: " + component)
+    result = shell("cmd", "package", "set-home-activity", "--user", "0", component)
+    resolved = resolve()
+    print(f"HOME selection: {result}, resolved to {resolved}", flush=True)
+    if resolved != component:
+        raise RuntimeError("Android did not select the requested HOME")
+
+
+def foreground():
+    state = shell("dumpsys", "activity", "activities")
+    return next((line.strip() for line in state.splitlines() if "mResumedActivity:" in line), "")
+
+
+def await_home():
+    for _ in range(30):
+        activity = foreground()
+        if HOME in activity:
+            time.sleep(2)
+            if HOME in foreground():
+                return
+        time.sleep(1)
+    raise RuntimeError("Unexpected foreground activity: " + foreground())
+
+
+def exercise(apk):
+    until = time.monotonic() + 300
+    while adb("shell", "getprop", "sys.boot_completed", check=False) != "1":
+        if time.monotonic() >= until:
+            raise RuntimeError("Android TV boot timed out")
+        time.sleep(3)
+    if (adb("emu", "avd", "name").splitlines()[0] != AVD
+            or shell("getprop", "ro.kernel.qemu") != "1"
+            or shell("getprop", "ro.build.version.sdk") != "28"
+            or "android.software.leanback" not in shell("pm", "list", "features")):
+        raise RuntimeError("Only the CI Android TV 9 emulator is eligible")
+    shell("input", "keyevent", "KEYCODE_HOME")
+    time.sleep(5)
+    stock = resolve()
+    print(f"Android TV 9 original HOME: {stock}", flush=True)
+    if stock.startswith(("android/", PACKAGE + "/")) or "/" not in stock:
+        raise RuntimeError("Expected a preinstalled TV launcher")
+    result = adb("install", "-r", str(apk), check=False)
+    if "Success" not in result:
+        raise RuntimeError("APK installation failed: " + result[-450:])
+    set_home(HOME)
+    shell("input", "keyevent", "KEYCODE_HOME")
+    await_home()
+    old_pid = shell("pidof", PACKAGE)
+    print(f"Initial HOME launched, PID {old_pid}", flush=True)
+    shell("am", "start", "-W", "-a", "android.settings.SETTINGS")
+    shell("am", "force-stop", PACKAGE)
+    if adb("shell", "pidof", PACKAGE, check=False):
+        raise RuntimeError("Launcher did not stop")
+    shell("input", "keyevent", "KEYCODE_HOME")
+    await_home()
+    new_pid = shell("pidof", PACKAGE)
+    if not new_pid or old_pid == new_pid or resolve() != HOME:
+        raise RuntimeError("HOME did not start a new launcher process")
+    print(f"HOME after process stop: {HOME}, PID {new_pid}", flush=True)
+    set_home(stock)
+    shell("input", "keyevent", "KEYCODE_HOME")
+    time.sleep(3)
+    if stock.split("/")[0] + "/" not in foreground():
+        raise RuntimeError("Original launcher did not return: " + foreground())
+    print("Original TV launcher restored without disabling it", flush=True)
+
+
+def main():
+    if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_OS") != "Linux":
+        raise SystemExit("CI-only test")
+    root = Path(os.environ["RUNNER_TEMP"])
+    sdk = Path(os.environ["ANDROID_HOME"])
+    apk = Path(sys.argv[1]).resolve(strict=True)
+    if not apk.is_relative_to((root / "rehearsal/dist").resolve()):
+        raise SystemExit("Only a disposable CI test build can be installed")
+    image = "system-images;android-28;android-tv;x86"
+    tools = sdk / "cmdline-tools/latest/bin"
+    subprocess.run([tools / "sdkmanager", "emulator", "platform-tools", image],
+                   stdout=subprocess.DEVNULL, check=True)
+    subprocess.run([tools / "avdmanager", "create", "avd", "-n", AVD, "-k", image],
+                   text=True, input="no\n", stdout=subprocess.DEVNULL, check=True)
+    subprocess.run(["adb", "start-server"], check=True)
+    with (root / "emulator.log").open("w") as log:
+        emulator = subprocess.Popen([sdk / "emulator/emulator", "-avd", AVD, "-port", PORT,
+                                     "-no-window", "-no-snapshot", "-no-boot-anim", "-no-audio",
+                                     "-gpu", "swiftshader_indirect", "-cores", "2", "-memory", "2048",
+                                     "-skin", "1280x720", "-no-metrics"],
+                                    stdout=log, stderr=subprocess.STDOUT)
+        try:
+            exercise(apk)
+        except Exception:
+            for line in (root / "emulator.log").read_text(errors="replace").splitlines()[-25:]:
+                if any(word in line for word in ("ERROR", "WARNING", "PANIC", "FATAL")):
+                    print(line[:250])
+            raise
+        finally:
+            emulator.terminate()
+            try:
+                emulator.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                emulator.kill()
+                emulator.wait()
+
+
+if __name__ == "__main__":
+    main()

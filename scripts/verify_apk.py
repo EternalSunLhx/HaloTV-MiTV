@@ -127,12 +127,30 @@ def check_signature(output: str, cert: str) -> None:
         raise ValueError("Android debug signing certificate")
 
 
+def check_compiled_updater(apk, repo, cert):
+    """Confirm the release compiler kept the requested feed and certificate pin."""
+    required = {
+        "update endpoint": f"https://github.com/{repo}/releases/latest/download/update.json".encode(),
+        "certificate pin": cert.lower().encode(),
+    }
+    with zipfile.ZipFile(apk) as archive:
+        for name in archive.namelist():
+            if not re.fullmatch(r"classes[0-9]*\.dex", name):
+                continue
+            dex = archive.read(name)
+            required = {k: v for k, v in required.items() if v not in dex}
+            if not required:
+                return
+    raise ValueError("Missing compiled " + " and ".join(required))
+
+
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("apk", type=Path)
     parser.add_argument("--code", type=int, required=True)
     parser.add_argument("--version", required=True)
     parser.add_argument("--cert", help="Expected signing certificate SHA-256 in hex")
+    parser.add_argument("--repo", help="Check the compiled update endpoint and signer pin")
     parser.add_argument("--unsigned", action="store_true", help="Require an unsigned input APK")
     args = parser.parse_args(argv)
     if not args.unsigned and not re.fullmatch(r"[a-fA-F0-9]{64}", args.cert or ""):
@@ -146,6 +164,9 @@ def main(argv=None) -> None:
         if not args.unsigned:
             check_signature(run_tool("apksigner", "verify", "--verbose", "--print-certs", str(apk)),
                             args.cert)
+            if args.repo:
+                check_compiled_updater(apk, args.repo, args.cert)
+                print(f"Verified compiled update endpoint for {args.repo} and signer pin")
     except (ValueError, OSError, subprocess.SubprocessError, zipfile.BadZipFile) as exc:
         parser.exit(1, f"APK verification failed: {exc}\n")
     status = "unsigned input" if args.unsigned else "signed release"

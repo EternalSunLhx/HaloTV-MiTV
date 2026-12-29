@@ -137,11 +137,20 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign --ks "$tmp/test.p12" --ks-key-alias test \
             --ks-pass "file:$tmp/password" --v1-signing-enabled true --v2-signing-enabled true \
             --v4-signing-enabled false --out "$apk" "$RUNNER_TEMP/standard.apk"
-          python3 scripts/verify_apk.py "$apk" --cert "$TEST_CERT" --code "$CODE" --version "$VERSION"
+          python3 scripts/verify_apk.py "$apk" --cert "$TEST_CERT" --code "$CODE" --version "$VERSION" --repo "$GITHUB_REPOSITORY"
           python3 scripts/release.py --folder "$tmp/dist" --repo "$GITHUB_REPOSITORY" --version "$VERSION" \
             --code "$CODE" --cert "$TEST_CERT" --rehearse
           (cd "$tmp/dist" && sha256sum --check SHA256SUMS.txt)
           echo "Standard $VERSION ($CODE) · com.ts.launcher · temporary signer verified · no files published" >> "$GITHUB_STEP_SUMMARY"
+      - name: Install, restart and restore HOME on Android TV 9
+        if: needs.inspect.outputs.mode == 'build'
+        timeout-minutes: 12
+        run: |
+          if [[ ! -w /dev/kvm ]]; then
+            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          fi
+          python3 -u scripts/smoke_android.py "$RUNNER_TEMP/rehearsal/dist/MiTV-$VERSION-standard.apk"
+          echo "Android TV 9 emulator · HOME after force-stop verified · stock launcher restored" >> "$GITHUB_STEP_SUMMARY"
       - name: Transfer only the unsigned APK for an approved publication
         id: upload
         if: needs.inspect.outputs.mode == 'publish'
@@ -219,7 +228,7 @@ jobs:
         env:
           CODE: ${{ steps.prepare.outputs.code }}
         run: |
-          python3 scripts/verify_apk.py "dist/MiTV-$VERSION-standard.apk" --cert "$CERT" --code "$CODE" --version "$VERSION"
+          python3 scripts/verify_apk.py "dist/MiTV-$VERSION-standard.apk" --cert "$CERT" --code "$CODE" --version "$VERSION" --repo "$GITHUB_REPOSITORY"
           python3 scripts/release.py --folder dist --repo "$GITHUB_REPOSITORY" --code "$CODE" \
             --version "$VERSION" --cert "$CERT" --authorization "$AUTHORIZATION_URL"
           (cd dist && sha256sum --check SHA256SUMS.txt)

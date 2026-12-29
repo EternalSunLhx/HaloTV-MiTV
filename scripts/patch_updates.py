@@ -59,6 +59,7 @@ _FEED = r'''    private fun apkLocation(version: String): String {
         val version = root.get("version") as String
         val address = apkLocation(version)
         require(asset.get("github") == address)
+        require(asset.get("certSha256") == BuildConfig.HALO_CERT)
         val build = asset.get("versionCode")
         require(build is Int || build is Long)
         val offer = Release(
@@ -183,6 +184,16 @@ def _resumable(text: str) -> str:
     text = _once(text, "        progress: suspend",
                  "        follow: (HttpURLConnection) -> HttpURLConnection = { it },\n        progress: suspend")
     text = _once(text, "val c = connect(url)", "var c = connect(url)")
+    # GitHub can issue a new signed CDN URL after a dropped connection.
+    # Never append across different URLs. Retry a full GET with the remaining budget.
+    text = _once(text, 'if (entityUrl != c.url.toExternalForm()) throw InvalidResponse("changed final URL")',
+                 '''if (entityUrl != c.url.toExternalForm()) {
+                            if (part.exists() && !part.delete()) throw InvalidResponse("cannot discard old partial")
+                            validator = null
+                            expectedTotal = null
+                            entityUrl = null
+                            throw IOException("retry from byte zero after URL change")
+                        }''')
     return _once(text, "                    val code = c.responseCode",
                  "                    c = follow(c)\n                    val code = c.responseCode")
 
