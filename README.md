@@ -90,12 +90,21 @@ adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c 
 adb shell pm path com.ts.launcher
 ```
 
-以下恢复命令仅适用于已核实原厂组件为该名称的 MiTV-MFTP0 固件 6129。执行后再次查询 HOME。若固件拒绝更改，请保留现有桌面并在系统设置恢复。
+以下步骤仅适用于已核实原厂组件为 `com.mitv.tvhome/.MainActivityUserMode` 的 MiTV-MFTP0 固件 6129。恢复时，若第三方桌面已接管 Home 键，先在该应用里暂时关闭桌面守护和按键接管。若上方查询已经返回原厂组件，请跳过设置命令。
 
 ```sh
 adb shell cmd package set-home-activity --user 0 com.mitv.tvhome/.MainActivityUserMode
-adb shell am start -a android.intent.action.MAIN -c android.intent.category.HOME
+adb shell cmd package resolve-activity --brief --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME
 ```
+
+确认查询返回原厂组件后，短按一次遥控器 Home，也可用下面的命令模拟[系统 Home 键](https://developer.android.com/reference/android/view/KeyEvent#KEYCODE_HOME)。等画面稳定后，第二条命令可用于在 macOS 或 Linux 上核对前台应用。
+
+```sh
+adb shell input keyevent 3
+adb shell dumpsys activity activities | grep -m 1 'mResumedActivity'
+```
+
+在这台电视上，ADB 直接用 `am start` 启动原厂 HOME 会因缺少 `com.mitv.tvhome.permission.HOME_STATE` 被拒绝。该报错只说明直接启动失败，不能据此判断默认桌面是否设置成功。无需给 ADB 授权。请以电视实际显示小米桌面且保持稳定为准，前台包名应为 `com.mitv.tvhome`。若设置失败或原厂桌面打不开，请保留现有桌面和 ADB 连接，先在电视系统设置中恢复。
 
 ## 开发检查
 
