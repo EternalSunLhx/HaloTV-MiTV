@@ -1,4 +1,4 @@
-"""Verify HOME on a single disposable Android TV 9 AVD in GitHub Actions."""
+"""Verify HOME on a disposable Android 9 AVD in GitHub Actions."""
 import os
 from pathlib import Path
 import re
@@ -15,6 +15,7 @@ else:
 AVD = "mitv-pie-check"
 PORT = "5580"
 HOME = f"{PACKAGE}/{ACTIVITY}"
+IMAGE = "system-images;android-28;google_apis;x86_64"
 
 
 def adb(*args, check=True):
@@ -48,40 +49,43 @@ def foreground():
     return next((line.strip() for line in state.splitlines() if "mResumedActivity:" in line), "")
 
 
-def await_home():
+def await_home(component):
     for _ in range(30):
         activity = foreground()
-        if HOME in activity:
+        if component in activity:
             time.sleep(2)
-            if HOME in foreground():
+            if component in foreground():
                 return
         time.sleep(1)
-    raise RuntimeError("Unexpected foreground activity: " + foreground())
+    raise RuntimeError(f"Expected {component}, got {foreground()} (resolved HOME: {resolve()})")
 
 
-def exercise(apk):
+def exercise(apk, emulator):
     until = time.monotonic() + 300
     while adb("shell", "getprop", "sys.boot_completed", check=False) != "1":
+        if emulator.poll() is not None:
+            raise RuntimeError("The emulator exited during startup")
         if time.monotonic() >= until:
-            raise RuntimeError("Android TV boot timed out")
+            raise RuntimeError("Android 9 boot timed out")
         time.sleep(3)
     if (adb("emu", "avd", "name").splitlines()[0] != AVD
             or shell("getprop", "ro.kernel.qemu") != "1"
-            or shell("getprop", "ro.build.version.sdk") != "28"
-            or "android.software.leanback" not in shell("pm", "list", "features")):
-        raise RuntimeError("Only the CI Android TV 9 emulator is eligible")
+            or shell("getprop", "ro.build.version.sdk") != "28"):
+        raise RuntimeError("Only the CI Android 9 emulator is eligible")
+    shell("input", "keyevent", "KEYCODE_WAKEUP")
+    shell("wm", "dismiss-keyguard")
     shell("input", "keyevent", "KEYCODE_HOME")
     time.sleep(5)
     stock = resolve()
-    print(f"Android TV 9 original HOME: {stock}", flush=True)
+    print(f"Android 9 original HOME: {stock}", flush=True)
     if stock.startswith(("android/", PACKAGE + "/")) or "/" not in stock:
-        raise RuntimeError("Expected a preinstalled TV launcher")
+        raise RuntimeError("Expected a preinstalled launcher")
     result = adb("install", "-r", str(apk), check=False)
     if "Success" not in result:
         raise RuntimeError("APK installation failed: " + result[-450:])
     set_home(HOME)
     shell("input", "keyevent", "KEYCODE_HOME")
-    await_home()
+    await_home(HOME)
     old_pid = shell("pidof", PACKAGE)
     print(f"Initial HOME launched, PID {old_pid}", flush=True)
     shell("am", "start", "-W", "-a", "android.settings.SETTINGS")
@@ -89,23 +93,21 @@ def exercise(apk):
     if adb("shell", "pidof", PACKAGE, check=False):
         raise RuntimeError("Launcher did not stop")
     shell("input", "keyevent", "KEYCODE_HOME")
-    await_home()
+    await_home(HOME)
     new_pid = shell("pidof", PACKAGE)
     if not new_pid or old_pid == new_pid or resolve() != HOME:
         raise RuntimeError("HOME did not start a new launcher process")
     print(f"HOME after process stop: {HOME}, PID {new_pid}", flush=True)
     set_home(stock)
     shell("input", "keyevent", "KEYCODE_HOME")
-    time.sleep(3)
-    if stock.split("/")[0] + "/" not in foreground():
-        raise RuntimeError("Original launcher did not return: " + foreground())
-    print("Original TV launcher restored without disabling it", flush=True)
+    await_home(stock.split("/")[0] + "/")
+    print("Original launcher restored without disabling it", flush=True)
 
 
 def prepare(sdk):
-    # Android's latest command-line tools use the runner JDK. Gradle uses 17 later.
+    # Install only packages covered by the SDK licenses on this runner.
     tools = sdk / "cmdline-tools/latest/bin"
-    image = "system-images;android-28;android-tv;x86"
+    image = IMAGE
     subprocess.run(["java", "-version"], check=True)
     subprocess.run([tools / "sdkmanager", "--version"], check=True)
     packages = [image]
@@ -115,9 +117,9 @@ def prepare(sdk):
         packages.append("platform-tools")
     run = subprocess.run([tools / "sdkmanager", *packages], stdout=subprocess.PIPE,
                          text=True, stdin=subprocess.DEVNULL)
-    if run.returncode or not (sdk / "system-images/android-28/android-tv/x86").is_dir():
+    if run.returncode or not sdk.joinpath(*image.split(";")).is_dir():
         print(run.stdout[-1200:])
-        raise RuntimeError("Android TV 9 system image installation failed")
+        raise RuntimeError("Android 9 system image installation failed")
     subprocess.run([tools / "avdmanager", "create", "avd", "-n", AVD, "-k", image],
                    text=True, input="no\n", check=True)
     subprocess.run([sdk / "emulator/emulator", "-accel-check"], check=True)
@@ -142,7 +144,7 @@ def main():
                                      "-skin", "1280x720"],
                                     stdout=log, stderr=subprocess.STDOUT)
         try:
-            exercise(apk)
+            exercise(apk, emulator)
         except Exception:
             for line in (root / "emulator.log").read_text(errors="replace").splitlines()[-25:]:
                 if any(word in line for word in ("ERROR", "WARNING", "PANIC", "FATAL")):

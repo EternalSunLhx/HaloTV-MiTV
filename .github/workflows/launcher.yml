@@ -85,7 +85,7 @@ jobs:
         run: python3 scripts/upstream.py fetch --tag "$TAG" --dest "$RUNNER_TEMP/android"
       - name: Integration tests
         run: HALOTV_SOURCE="$RUNNER_TEMP/android" python3 -m unittest discover -s tests -v
-      - name: Prepare Android TV 9 with the runner SDK toolchain
+      - name: Prepare Android 9 with the runner SDK toolchain
         if: needs.inspect.outputs.mode == 'build'
         timeout-minutes: 8
         run: |
@@ -150,12 +150,12 @@ jobs:
             --code "$CODE" --cert "$TEST_CERT" --rehearse
           (cd "$tmp/dist" && sha256sum --check SHA256SUMS.txt)
           echo "Standard $VERSION ($CODE) · com.ts.launcher · temporary signer verified · no files published" >> "$GITHUB_STEP_SUMMARY"
-      - name: Install, restart and restore HOME on Android TV 9
+      - name: Install, restart and restore HOME on Android 9
         if: needs.inspect.outputs.mode == 'build'
         timeout-minutes: 12
         run: |
           python3 -u scripts/smoke_android.py "$RUNNER_TEMP/rehearsal/dist/MiTV-$VERSION-standard.apk"
-          echo "Android TV 9 emulator · HOME after force-stop verified · stock launcher restored" >> "$GITHUB_STEP_SUMMARY"
+          echo "Android 9 emulator · HOME after force-stop verified · stock launcher restored" >> "$GITHUB_STEP_SUMMARY"
       - name: Transfer only the unsigned APK for an approved publication
         id: upload
         if: needs.inspect.outputs.mode == 'publish'
