@@ -89,6 +89,19 @@ def patch_identity(root, version, cert):
     for name in ("LocalGuardRegistration", "LocalPermissionLink"):
         path = root / JAVA / f"system/{name}.kt"
         changes[path] = once(path.read_text("utf-8"), f'"{ORIGINAL}"', f'"{PACKAGE}"')
+    # 6.0 shares the Standard identity with its task list and local permission
+    # protocol. Keep the existing Lite ID independent of the new Standard ID.
+    if int(version.split(".")[0]) >= 6:
+        cleaner = root / JAVA / "system/BackgroundCleaner.kt"
+        changes[cleaner] = once(cleaner.read_text("utf-8"), f'it.name != "{ORIGINAL}"',
+                                f'it.name != "{PACKAGE}"')
+        wire = root / JAVA / "system/WirelessProtocol.kt"
+        protocol = once(wire.read_text("utf-8"), f'const val STANDARD = "{ORIGINAL}"',
+                        f'const val STANDARD = "{PACKAGE}"')
+        changes[wire] = once(protocol, 'const val LITE = "$STANDARD.lite"',
+                             f'const val LITE = "{ORIGINAL}.lite"')
+        web = root / "app/src/main/assets/web/halo.js"
+        changes[web] = once(web.read_text("utf-8"), f"a.key!=='{ORIGINAL}'", f"a.key!=='{PACKAGE}'")
     for path, content in changes.items():
         path.write_text(content, encoding="utf-8", newline="\n")
     # Do not rewrite the Kotlin package, unrelated strings or Lite identifiers.

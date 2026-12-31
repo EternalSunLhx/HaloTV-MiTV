@@ -48,7 +48,7 @@ class PatchContract(unittest.TestCase):
         self.assertIn("offer.mirrorUrl == null", feed)
         self.assertIn("offer.apkUrl == apkLocation(offer.version)", feed)
         version_rule = re.search(r'versionFormat = Regex\("(.+)"\)', updates._CONSTANTS)[1]
-        for good in ("5.4", "5.10.7", "5.12.31.4"):
+        for good in ("5.4", "6.0", "5.10.7", "5.12.31.4"):
             self.assertIsNotNone(re.fullmatch(version_rule, good))
             path = re.search(r'return "\$RELEASES_PAGE(/download/[^"]+)"', feed)[1]
             self.assertEqual(path.replace("$version", good),
@@ -143,6 +143,31 @@ class SourceIntegration(unittest.TestCase):
         fixture = fixture.replace('${Updates.RELEASES_PAGE}/download/v$version-halo/MiTV-$version-$flavor.apk',
                                   '${Updates.WEBSITE}/updates/HaloTV-$version-$flavor.apk')
         self.assertEqual(fixture, (SOURCE / self.fixture).read_text("utf-8"))
+
+    def test_preserve_release_specific_ui_and_signer_checks(self):
+        updates.patch_updates(self.root, REPO)
+        original = SOURCE / updates.UPDATE
+        for path in original.iterdir():
+            if path.name not in {"Updates.kt", "ResumableDownload.kt"}:
+                self.assertEqual((self.updater / path.name).read_bytes(), path.read_bytes(), path.name)
+        result = (self.updater / "Updates.kt").read_text("utf-8")
+        if "fun fromBody(" in (original / "ReleaseNotes.kt").read_text("utf-8"):
+            self.assertIn("notes = ReleaseNotes.fromBody(version, body)", result)
+            self.assertNotIn("fun reinstallSelf(", result)
+        else:
+            self.assertIn("listOf(ReleaseNotes(version, lines))", result)
+            self.assertIn("fun reinstallSelf(", result)
+        identity = (self.updater / "ReleaseIdentity.kt").read_text("utf-8")
+        self.assertIn("current != setOf(BuildConfig.HALO_CERT)", identity)
+        self.assertIn("incoming != current", identity)
+
+    def test_unreviewed_endpoint_aborts_without_patching(self):
+        extra = self.updater / "NewFeed.kt"
+        extra.write_bytes(b'const val NEW_URL = "https://example.invalid/latest"')
+        with self.assertRaisesRegex(ValueError, "updater has changed"):
+            updates.patch_updates(self.root, REPO)
+        for name in ("Updates.kt", "ResumableDownload.kt"):
+            self.assertEqual((self.updater / name).read_bytes(), (SOURCE / updates.UPDATE / name).read_bytes())
 
 
 if __name__ == "__main__":

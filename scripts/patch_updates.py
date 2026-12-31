@@ -15,6 +15,9 @@ UPDATE = MAIN / "java/app/orchard/tv/update"
 # All updater sources, with LF line endings, in case-sensitive filename order.
 # Re-audit before accepting any new endpoints, installer paths or identity checks.
 UPDATER_54 = "99d8181b8e118f444a295f08439c4b2b77978035da6530360fe5b8f2f41be2e5"
+# 6.0 extracts release-note formatting and retires self-compile code.
+# Its feed, offer, downloader and signer contracts are unchanged from 5.4.
+UPDATER_60 = "2cb8e6836bcea440c305633a17e41ffee0c28bbe1c579434bbf74dd5c874043f"
 REPOSITORY = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9-]{0,38}/[a-zA-Z0-9._-]{1,100}")
 
 
@@ -193,8 +196,8 @@ def patch_updates(root: Path, repo: str) -> None:
         raise ValueError("Unexpected nested path in updater")
     contents = {p.name: p.read_text(encoding="utf-8") for p in files}
     fingerprint = hashlib.sha256("".join(k + "\n" + v for k, v in contents.items()).encode()).hexdigest()
-    if fingerprint != UPDATER_54:
-        raise ValueError("HaloTV updater has changed. Review the new release before updating UPDATER_54.")
+    if fingerprint not in {UPDATER_54, UPDATER_60}:
+        raise ValueError("HaloTV updater has changed. Review the new release before accepting its fingerprint.")
 
     changes = {
         update / "Updates.kt": _updates(contents["Updates.kt"], repo),

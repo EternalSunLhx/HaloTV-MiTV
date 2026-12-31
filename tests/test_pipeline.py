@@ -158,8 +158,8 @@ class RealSourceTest(unittest.TestCase):
             def files(root):
                 return {p.relative_to(root) for p in (root / "app/src").rglob("*") if p.is_file()}
 
-            # No resource overlays or extra files. All app resources, translated
-            # strings and UI code must exactly match the release source bytes.
+            # No resource overlays or extra files. Allow only the exact identity
+            # substitutions and the updater integration below.
             original = files(SOURCE)
             self.assertEqual(files(target), original)
             package_refs = {
@@ -168,6 +168,10 @@ class RealSourceTest(unittest.TestCase):
                 identity.JAVA / "system/LocalGuardRegistration.kt",
                 identity.JAVA / "system/LocalPermissionLink.kt",
             }
+            wire = identity.JAVA / "system/WirelessProtocol.kt"
+            if wire in original:
+                package_refs.update({wire, identity.JAVA / "system/BackgroundCleaner.kt",
+                                     Path("app/src/main/assets/web/halo.js")})
             updates = {
                 identity.JAVA / "update/Updates.kt",
                 identity.JAVA / "update/ResumableDownload.kt",
@@ -178,7 +182,11 @@ class RealSourceTest(unittest.TestCase):
             for path in package_refs:
                 expected = (SOURCE / path).read_bytes().replace(
                     b'"app.halotv.launcher"', b'"com.ts.launcher"').replace(
-                    b'>app.halotv.launcher<', b'>com.ts.launcher<')
+                    b'>app.halotv.launcher<', b'>com.ts.launcher<').replace(
+                    b"'app.halotv.launcher'", b"'com.ts.launcher'")
+                if path == wire:
+                    expected = expected.replace(b'"$STANDARD.lite"', b'"app.halotv.launcher.lite"')
+                    self.assertIn(b'const val LITE = "app.halotv.launcher.lite"', expected)
                 self.assertEqual((target / path).read_bytes(), expected)
             with zipfile.ZipFile(bundle) as z:
                 root = f"HaloTV-MiTV-{version}"
